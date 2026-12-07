@@ -29,4 +29,4 @@ jobs:
           pip install -r requirements-prod.txt pytest httpx
 
       - name: Run pytest test suite
-        run: pytest -v
+        run: python -m pytest -v

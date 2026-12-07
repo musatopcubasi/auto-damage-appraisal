@@ -1,0 +1,38 @@
+# Secrets & environment variables (NEVER commit .env!)
+.env
+.env.*
+!.env.example
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Large datasets, training outputs & Kaggle artifacts
+CarDD_release/
+datasets/
+kaggledoutput/
+runs/
+
+# PyTorch training checkpoints (keep production ONNX weights only)
+*.pt
+weights/*.pt
+
+# Generated RAG embedding cache & bulky raw reference PDFs (see knowledge_base/SOURCES.md)
+knowledge_base/.rag_index.npz
+knowledge_base/official_pdfs/
+
+# Local ad-hoc test images & scratch scripts
+IMG_*.jpg
+car-crash-*.jpg
+deneme.py
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

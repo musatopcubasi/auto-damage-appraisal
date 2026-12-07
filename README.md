@@ -1,0 +1,155 @@
+# Vehicle Insurance Preliminary Appraisal System (Eksper Ön Onay)
+
+[![CI](https://github.com/musatopcubasi/auto-damage-appraisal/actions/workflows/ci.yml/badge.svg)](https://github.com/musatopcubasi/auto-damage-appraisal/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11%2B-18181b)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-18181b)
+![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-CPU-18181b)
+
+An end-to-end, production-hardened **computer vision + cross-lingual Hybrid RAG** system for preliminary automotive insurance appraisal. Given 1–6 multi-angle photos of a vehicle, it runs dual ONNX segmentation models on CPU, intersects damage masks with 33 body-panel classes, deduplicates overlapping panels across angles, retrieves relevant Turkish insurance & repair standards (SEDDK, TSB, AZT), and synthesizes a concise, explainable preliminary appraisal report in **Turkish (`TR`) or English (`EN`)** with an interactive top-down vehicle body diagram.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    U["Multi-Photo Upload (1-6 JPG/PNG)<br/>TR | EN Minimalist Web UI"] --> SEC["FastAPI Security Layer<br/>Magic-Byte, 8MB/8000px Guard<br/>IP Rate-Limit & Queue Lock"]
+    SEC --> V1["ONNX Damage Model<br/>YOLO26m-seg (800px, 6 classes)"]
+    SEC --> V2["ONNX Car Parts Model<br/>33 body-panel classes (768px)"]
+    V1 --> INTER["Polygon Mask Intersection<br/>& Multi-Angle Deduplication"]
+    V2 --> INTER
+    INTER --> RAG["Cross-Lingual Hybrid RAG<br/>Deterministic Part Lookup +<br/>OpenAI Embeddings (SHA-256 Cache)"]
+    KB[("Curated Turkish Statutory KB<br/>SEDDK / TSB / AZT / Labor Guides")] --> RAG
+    RAG --> LLM["OpenAI Responses API<br/>Strict 7-Tag JSON (TR or EN)"]
+    LLM --> UI["Interactive Top-Down SVG Diagram<br/>+ Collapsible RAG Evidence Panel"]
+```
+
+---
+
+## Key Features
+
+- **Dual ONNX CPU Segmentation:** Zero-padding-shift polygon alignment (`result.masks.xy` + `cv2.fillPoly`) between `damageyolo26.onnx` (`800px`) and `parts_segmentation.onnx` (`768px`).
+- **Multi-Angle Deduplication:** Upload 1 to 6 photos from different angles; overlapping panels are merged by `parca_detay` keeping the clearest severity estimate.
+- **Cross-Lingual Hybrid RAG:** Retrieves curated Turkish insurance & appraisal rules (`knowledge_base/01`–`04`, backed by 13 official PDFs listed in `knowledge_base/SOURCES.md`) using deterministic part matching + cosine vector search (`text-embedding-3-small`), and outputs structured reports in **Turkish or English**.
+- **Explainable AI & Legal Honesty:** Collapsible **RAG Sources & Technical Rationale** panel exposes per-panel reasoning and exact retrieved knowledge-base sections. Strictly distinguishes 2D pixel-area proxy percentages from physical cm/mm measurements and never fabricates currency prices or law articles.
+- **Interactive Vehicle Body Diagram:** Top-down SVG appraisal diagram color-coded by decision severity with bidirectional hover highlighting between the table and car panels, plus clean print/PDF export.
+- **Production Hardening:** Strict `.jpg/.jpeg/.png` whitelist, magic-byte & `cv2.imdecode` validation, 8 MB / 8000×8000 decompression-bomb guard, per-IP rate limiting (`3/min`, `15/day`), global daily cap (`100/day`), and single-concurrency inference lock (`asyncio.Semaphore(1)` + bounded queue).
+
+---
+
+## Datasets & Training Strategy (3-Source Pipeline)
+
+To achieve accurate panel-level localization without triggering false alarms on clean vehicles, the vision pipeline combines **3 distinct data sources**:
+
+| # | Dataset / Source | Role in Pipeline | Split & Classes | Why It Matters |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **CarDD** *(Car Damage Detection)* | Primary damage segmentation training | `2,816` train / `810` val / `374` test — 6 classes (`dent`, `scratch`, `crack`, `glass shatter`, `lamp broken`, `tire flat`) | Converted from COCO polygons to YOLO-seg format (`scripts/prepare_cardd_yolo.py`) for pixel-accurate damage masks. |
+| **2** | **Stanford Cars** *(Undamaged Negatives)* | Hard-negative background augmentation | `350` train / `80` val clean vehicle images (empty `.txt` labels) | **False-Positive (FP) Reduction:** Teaches the damage model to ignore glossy reflections, shadows, and normal body lines on undamaged cars. |
+| **3** | **Car Parts Segmentation** *(`mitbersh/car-parts-segmentation`)* | Parallel body-panel segmentation branch | 33 vehicle component classes (`parts_segmentation.onnx`) | Localizes left/right doors, bolted front `fender` vs. welded `quarter-panel`, bumpers, lamps, and glass so damage masks can be mapped to exact panels. |
+
+---
+
+## Model Ablation & Benchmark Results
+
+Damage segmentation models were trained on **CarDD + Stanford Cars hard negatives** on 2× NVIDIA T4 GPUs:
+
+### Architecture Comparison (Validation Set)
+
+| Model | Backbone / Setup | Box mAP50 | Box mAP50-95 | Mask mAP50 | Mask mAP50-95 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `YOLO11m-seg` | Fine-tuned on CarDD + Stanford Cars negatives | 0.762 | 0.606 | 0.754 | 0.571 |
+| **`YOLO26m-seg` (Production)** | **100 epochs on CarDD + Stanford Cars negatives** | **0.784** | **0.624** | **0.778** | **0.593** |
+
+### Per-Class Mask mAP50 (`YOLO26m-seg`)
+
+| Class | `glass shatter` | `tire flat` | `lamp broken` | `dent` | `scratch` | `crack` | **All (mean)** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Mask mAP50** | 0.993 | 0.972 | 0.910 | 0.620 | 0.601 | 0.572 | **0.778** |
+
+### Production ONNX CPU Inference Latency
+
+| Pipeline Stage | Model Artifact | Input Size | Warm CPU Latency |
+| :--- | :--- | :---: | :---: |
+| Damage + Car-Parts Combined | `damageyolo26.onnx` (90.1 MB) + `parts_segmentation.onnx` (40.0 MB) | 800px / 768px | **720.7 ms / image** |
+
+---
+
+## Quickstart
+
+### 1. Local Setup
+
+```bash
+git clone https://github.com/musatopcubasi/auto-damage-appraisal.git
+cd auto-damage-appraisal
+
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+
+pip install -r requirements-prod.txt
+cp .env.example .env
+# Add your OPENAI_API_KEY in .env
+
+python app/main.py
+```
+
+Open `http://127.0.0.1:8000` (Swagger API docs available at `http://127.0.0.1:8000/docs`).
+
+### 2. Docker / AWS EC2 Deployment
+
+```bash
+cp .env.example .env
+# Edit .env with your OPENAI_API_KEY and optional rate-limit overrides
+
+docker compose up -d --build
+```
+
+The container runs as a non-root user (`appuser`) with a built-in `/api/health` healthcheck, `restart: unless-stopped`, and a 2 GB memory cap suitable for small CPU instances (e.g., AWS EC2 `t3.small` / `t3.medium`).
+
+---
+
+## Running Tests
+
+The test suite runs completely offline (zero OpenAI API calls and zero ONNX weight loading required) and verifies multi-photo deduplication, deterministic RAG retrieval, file/magic-byte security, rate limiting, and bilingual routing:
+
+```bash
+pip install pytest httpx
+pytest -v
+```
+
+---
+
+## Project Structure
+
+```text
+.
+├── app/
+│   ├── main.py              # Hardened FastAPI server, rate-limiting & queue control
+│   ├── vision.py            # Dual ONNX inference, mask intersection & multi-angle merge
+│   ├── rag.py               # Hybrid RAG engine (chunking, embeddings cache, debug CLI)
+│   └── static/index.html    # Minimalist shadcn/ui bilingual (TR/EN) web frontend
+├── knowledge_base/
+│   ├── 01_mevzuat_ve_kasko_kurallari.md
+│   ├── 02_olcum_metodolojisi_ve_siddet_esikleri.md
+│   ├── 03_parca_bazli_hasar_karar_matrisi.md
+│   ├── 04_iscilik_ve_sure_tahmin_rehberi.md
+│   └── SOURCES.md           # Official regulatory & technical reference manifest
+├── tests/
+│   ├── test_vision_merge.py # Severity thresholds & multi-angle deduplication tests
+│   ├── test_rag.py          # Curated KB loading & deterministic retrieval tests
+│   └── test_api_security.py # Magic-byte, size, extension, rate-limit & TR/EN tests
+├── weights/
+│   ├── damageyolo26.onnx
+│   └── parts_segmentation.onnx
+├── .github/workflows/ci.yml # Automated pytest GitHub Actions workflow
+├── run_eksper.py            # Concise TR/EN structured JSON appraisal runner
+├── Dockerfile               # Lightweight CPU-only production container
+├── docker-compose.yml       # Single-command EC2 deployment config
+└── requirements-prod.txt    # CPU-only production dependencies
+```
+
+---
+
+## Disclaimer
+
+This system provides a **photo-based preliminary appraisal** for decision-support and demonstration purposes only. Final repair scope, hidden structural damage, physical measurements, and policy coverage must always be confirmed by a licensed automotive insurance adjuster.

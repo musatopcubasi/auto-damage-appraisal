@@ -1,0 +1,1759 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eksper Ön Onay</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --background: #ffffff;
+      --foreground: #09090b;
+      --card: #ffffff;
+      --muted: #f4f4f5;
+      --muted-foreground: #71717a;
+      --border: #e4e4e7;
+      --border-strong: #d4d4d8;
+      --primary: #18181b;
+      --primary-hover: #27272a;
+      --primary-foreground: #fafafa;
+      --radius: 8px;
+      --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+
+      /* Semantic appraisal colors (used only for decision badges and vehicle diagram) */
+      --red-bg: #fef2f2;
+      --red-fill: #fecaca;
+      --red-text: #991b1b;
+      --red-border: #fecaca;
+
+      --amber-bg: #fffbeb;
+      --amber-fill: #fde68a;
+      --amber-text: #92400e;
+      --amber-border: #fde68a;
+
+      --green-bg: #f0fdf4;
+      --green-fill: #bbf7d0;
+      --green-text: #166534;
+      --green-border: #bbf7d0;
+
+      --zinc-bg: #f4f4f5;
+      --zinc-fill: #d4d4d8;
+      --zinc-text: #3f3f46;
+      --zinc-border: #e4e4e7;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Header */
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--background);
+    }
+
+    .header-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      height: 56px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+    }
+
+    .brand-name {
+      font-weight: 600;
+      color: var(--foreground);
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sep {
+      color: var(--border-strong);
+    }
+
+    .brand-sub {
+      color: var(--muted-foreground);
+      font-weight: 400;
+    }
+
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+    }
+
+    /* shadcn Card */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .card-header {
+      padding: 20px 24px 0;
+    }
+
+    .card-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--foreground);
+    }
+
+    .card-description {
+      font-size: 13px;
+      color: var(--muted-foreground);
+      margin-top: 4px;
+    }
+
+    .card-content {
+      padding: 20px 24px 24px;
+    }
+
+    /* shadcn Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 16px;
+      font-size: 13.5px;
+      font-weight: 500;
+      font-family: inherit;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-outline {
+      background: var(--background);
+      color: var(--foreground);
+      border-color: var(--border);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .btn-outline:hover {
+      background: var(--muted);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted-foreground);
+    }
+
+    .btn-ghost:hover {
+      background: var(--muted);
+      color: var(--foreground);
+    }
+
+    /* ================= UPLOAD VIEW ================= */
+    .upload-section {
+      max-width: 620px;
+      margin: 24px auto 0;
+    }
+
+    .dropzone {
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius);
+      background: #fafafa;
+      padding: 40px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .dropzone:hover,
+    .dropzone.dragover {
+      border-color: var(--foreground);
+      background: var(--muted);
+    }
+
+    .dropzone-icon {
+      width: 24px;
+      height: 24px;
+      color: var(--muted-foreground);
+      margin: 0 auto 10px;
+      display: block;
+    }
+
+    .dropzone-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--foreground);
+      margin-bottom: 4px;
+    }
+
+    .dropzone-hint {
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+    }
+
+    .preview-list-box {
+      display: none;
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 10px;
+    }
+
+    .thumb-item {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--muted);
+    }
+
+    .thumb-item img {
+      width: 100%;
+      height: 100px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .thumb-meta {
+      padding: 6px 8px;
+      background: var(--background);
+      border-top: 1px solid var(--border);
+    }
+
+    .thumb-caption {
+      font-size: 12px;
+      color: var(--foreground);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .thumb-size {
+      font-size: 11px;
+      color: var(--muted-foreground);
+    }
+
+    .thumb-remove {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 22px;
+      height: 22px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+      background: rgba(9, 9, 11, 0.78);
+      color: #ffffff;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .thumb-remove:hover {
+      background: #18181b;
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+
+    .actions .btn-primary {
+      flex: 1;
+    }
+
+    .error-banner {
+      display: none;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--red-border);
+      background: var(--red-bg);
+      color: var(--red-text);
+      font-size: 13px;
+    }
+
+    /* ================= LOADING VIEW ================= */
+    .loading-box {
+      display: none;
+      max-width: 440px;
+      margin: 64px auto;
+      padding: 32px 24px;
+      text-align: center;
+    }
+
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 2px solid var(--border);
+      border-top-color: var(--foreground);
+      border-radius: 50%;
+      margin: 0 auto 14px;
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-box h2 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .loading-box p {
+      font-size: 13px;
+      color: var(--muted-foreground);
+    }
+
+    /* ================= RESULT VIEW ================= */
+    .result-section { display: none; }
+
+    .result-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .result-header h2 {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .result-sub {
+      font-size: 13px;
+      color: var(--muted-foreground);
+      margin-top: 2px;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    /* Single Divided Stat Bar (shadcn style) */
+    .stat-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--background);
+      box-shadow: var(--shadow-xs);
+      margin-bottom: 20px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 760px) {
+      .stat-bar { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .stat-cell {
+      padding: 14px 18px;
+      border-right: 1px solid var(--border);
+    }
+
+    .stat-cell:last-child { border-right: none; }
+
+    @media (max-width: 760px) {
+      .stat-cell:nth-child(2) { border-right: none; }
+      .stat-cell:nth-child(1),
+      .stat-cell:nth-child(2) { border-bottom: 1px solid var(--border); }
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted-foreground);
+      font-weight: 500;
+    }
+
+    .stat-value {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--foreground);
+      margin-top: 2px;
+    }
+
+    /* 3-Column Result Layout */
+    .result-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.72fr 1.23fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1040px) {
+      .result-grid { grid-template-columns: 1fr 1fr; }
+    }
+
+    @media (max-width: 760px) {
+      .result-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      gap: 8px;
+    }
+
+    .panel-top h3 {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .panel-body {
+      padding: 16px 18px 18px;
+    }
+
+    /* shadcn Tabs List */
+    .tabs-list {
+      display: inline-flex;
+      background: var(--muted);
+      padding: 2px;
+      border-radius: 6px;
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      font-family: inherit;
+      color: var(--muted-foreground);
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: var(--background);
+      color: var(--foreground);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .image-frame {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    .result-image {
+      width: 100%;
+      max-height: 400px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .thumb-strip {
+      display: flex;
+      gap: 6px;
+      margin-top: 10px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .strip-btn {
+      border: 1.5px solid var(--border);
+      border-radius: 5px;
+      padding: 0;
+      background: var(--muted);
+      cursor: pointer;
+      flex: 0 0 auto;
+      overflow: hidden;
+      opacity: 0.65;
+    }
+
+    .strip-btn:hover { opacity: 0.9; }
+    .strip-btn.active { border-color: var(--foreground); opacity: 1; }
+
+    .strip-btn img {
+      width: 64px;
+      height: 46px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .image-footnote {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Minimalist Car SVG */
+    .diagram-body {
+      padding: 16px 18px 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .car-svg {
+      width: 100%;
+      max-width: 215px;
+      height: auto;
+      display: block;
+    }
+
+    .car-wheel {
+      fill: #e4e4e7;
+      stroke: #a1a1aa;
+      stroke-width: 1;
+    }
+
+    .car-part {
+      fill: #ffffff;
+      stroke: #a1a1aa;
+      stroke-width: 1.25;
+      transition: fill 0.14s ease, stroke 0.14s ease;
+      cursor: default;
+    }
+
+    .car-part.glass-part { fill: #f4f4f5; }
+
+    .car-part.part-degisen {
+      fill: var(--red-fill);
+      stroke: var(--red-text);
+      stroke-width: 1.6;
+      cursor: pointer;
+    }
+
+    .car-part.part-boya {
+      fill: var(--amber-fill);
+      stroke: var(--amber-text);
+      stroke-width: 1.6;
+      cursor: pointer;
+    }
+
+    .car-part.part-pdr {
+      fill: var(--green-fill);
+      stroke: var(--green-text);
+      stroke-width: 1.6;
+      cursor: pointer;
+    }
+
+    .car-part.part-kontrol {
+      fill: var(--zinc-fill);
+      stroke: var(--zinc-text);
+      stroke-width: 1.6;
+      cursor: pointer;
+    }
+
+    .car-part.highlighted {
+      stroke: #09090b !important;
+      stroke-width: 2.3 !important;
+    }
+
+    .svg-label {
+      font-size: 8.5px;
+      fill: #71717a;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-anchor: middle;
+      pointer-events: none;
+    }
+
+    .svg-part-text {
+      font-size: 8.5px;
+      fill: #71717a;
+      font-weight: 500;
+      text-anchor: middle;
+      pointer-events: none;
+    }
+
+    .legend {
+      width: 100%;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      border: 1px solid transparent;
+      flex-shrink: 0;
+    }
+
+    /* shadcn Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    th {
+      text-align: left;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover,
+    tbody tr.row-highlighted {
+      background: var(--muted);
+    }
+
+    .part-name { font-weight: 500; color: var(--foreground); }
+    .part-sub { font-size: 12px; color: var(--muted-foreground); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      font-size: 11.5px;
+      font-weight: 500;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge-degisen { background: var(--red-bg); color: var(--red-text); border-color: var(--red-border); }
+    .badge-boya { background: var(--amber-bg); color: var(--amber-text); border-color: var(--amber-border); }
+    .badge-pdr { background: var(--green-bg); color: var(--green-text); border-color: var(--green-border); }
+    .badge-kontrol { background: var(--zinc-bg); color: var(--zinc-text); border-color: var(--zinc-border); }
+
+    .duration-cell {
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+    }
+
+    .block-divider {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .block-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--foreground);
+      margin-bottom: 8px;
+    }
+
+    .checklist {
+      list-style: none;
+    }
+
+    .checklist li {
+      position: relative;
+      padding-left: 14px;
+      font-size: 13px;
+      color: var(--muted-foreground);
+      margin-bottom: 5px;
+    }
+
+    .checklist li:last-child { margin-bottom: 0; }
+
+    .checklist li::before {
+      content: "–";
+      position: absolute;
+      left: 0;
+      color: var(--foreground);
+    }
+
+    /* shadcn Accordion-style RAG Details */
+    .rag-details {
+      margin-top: 16px;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .rag-details summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 12px 0;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--foreground);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      user-select: none;
+    }
+
+    .rag-details summary::-webkit-details-marker { display: none; }
+    .rag-details summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    .rag-summary-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      text-decoration: none;
+    }
+
+    .rag-chevron {
+      display: inline-block;
+      transition: transform 0.15s ease;
+    }
+
+    .rag-details[open] .rag-chevron { transform: rotate(180deg); }
+
+    .rag-body {
+      padding-bottom: 14px;
+    }
+
+    .rag-subtitle {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted-foreground);
+      margin: 8px 0 6px;
+    }
+
+    .reason-list {
+      list-style: none;
+      margin-bottom: 12px;
+    }
+
+    .reason-item {
+      font-size: 12.5px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--muted);
+    }
+
+    .reason-item:last-child { border-bottom: none; }
+    .reason-head { font-weight: 500; color: var(--foreground); }
+    .reason-desc { display: block; color: var(--muted-foreground); margin-top: 2px; }
+
+    .source-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .source-item {
+      font-size: 12px;
+      color: var(--muted-foreground);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .source-file-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: var(--foreground);
+      background: var(--muted);
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+
+    .rag-mode-note {
+      margin-top: 8px;
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+    }
+
+    .notice {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      line-height: 1.5;
+    }
+
+    .empty-state {
+      padding: 14px;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--foreground);
+      text-align: center;
+    }
+
+    @media print {
+      header, .toolbar-actions, .tabs-list, .thumb-strip { display: none !important; }
+      main { padding: 0; max-width: 100%; }
+      .card, .stat-bar { box-shadow: none; }
+      .result-grid { grid-template-columns: 1fr 0.8fr 1.2fr; gap: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-name" data-i18n="brandName">Eksper Ön Onay</span>
+        <span class="brand-sep">/</span>
+        <span class="brand-sub" data-i18n="brandSub">Araç Hasar Değerlendirme</span>
+      </div>
+      <div class="tabs-list" role="group" aria-label="Language selector">
+        <button id="langTrBtn" class="tab-btn active" type="button">TR</button>
+        <button id="langEnBtn" class="tab-btn" type="button">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. Photo Upload Section -->
+    <section id="uploadSection" class="card upload-section">
+      <div class="card-header">
+        <h2 class="card-title" data-i18n="uploadTitle">Hasar Fotoğrafları</h2>
+        <p class="card-description" data-i18n="uploadDesc">
+          Aynı araca ait 1 ile 6 arasında fotoğraf yükleyin. Aynı parçalar otomatik tekilleştirilir.
+        </p>
+      </div>
+
+      <div class="card-content">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Fotoğraf yükle">
+          <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+          </svg>
+          <div class="dropzone-title" data-i18n="dropTitle">Fotoğrafları sürükleyin veya seçin</div>
+          <div class="dropzone-hint" data-i18n="dropHint">JPG, JPEG veya PNG — en fazla 6 dosya, maks. 8 MB</div>
+          <input id="fileInput" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple hidden />
+        </div>
+
+        <div id="previewListBox" class="preview-list-box">
+          <div id="previewGrid" class="preview-grid"></div>
+          <div class="actions">
+            <button id="analyzeBtn" class="btn btn-primary" type="button">Hasarı Analiz Et</button>
+            <button id="addMoreBtn" class="btn btn-outline" type="button" data-i18n="addBtn">Ekle</button>
+            <button id="clearBtn" class="btn btn-ghost" type="button" data-i18n="clearBtn">Temizle</button>
+          </div>
+        </div>
+
+        <div id="errorBanner" class="error-banner"></div>
+      </div>
+    </section>
+
+    <!-- 2. Loading State -->
+    <section id="loadingSection" class="card loading-box">
+      <div class="spinner"></div>
+      <h2 data-i18n="loadingTitle">Analiz ediliyor</h2>
+      <p id="loadingText">Hasarlı parçalar tespit ediliyor ve ön rapor hazırlanıyor...</p>
+    </section>
+
+    <!-- 3. Results Section -->
+    <section id="resultSection" class="result-section">
+      <div class="result-header">
+        <div>
+          <h2 data-i18n="reportTitle">Ön Değerlendirme Raporu</h2>
+          <div id="resultMeta" class="result-sub">-</div>
+        </div>
+        <div class="toolbar-actions">
+          <button id="printBtn" class="btn btn-outline" type="button" data-i18n="printBtn">Yazdır</button>
+          <button id="newPhotoBtn" class="btn btn-primary" type="button" data-i18n="newBtn">Yeni Analiz</button>
+        </div>
+      </div>
+
+      <!-- Summary Stat Strip -->
+      <div class="stat-bar">
+        <div class="stat-cell">
+          <div class="stat-label" data-i18n="statParts">Etkilenen Parça</div>
+          <div id="kpiParts" class="stat-value">0</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-label" data-i18n="statReplace">Değişen Önerisi</div>
+          <div id="kpiReplace" class="stat-value">0</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-label" data-i18n="statDelivery">Tahmini Teslim</div>
+          <div id="metricDays" class="stat-value">-</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-label" data-i18n="statLabor">Tahmini İşçilik</div>
+          <div id="metricHours" class="stat-value">-</div>
+        </div>
+      </div>
+
+      <div class="result-grid">
+        <!-- Left: Vehicle Photos -->
+        <div class="card">
+          <div class="panel-top">
+            <h3 data-i18n="panelPhotos">Görseller</h3>
+            <div class="tabs-list">
+              <button id="showAnnotatedBtn" class="tab-btn active" type="button" data-i18n="tabAnnotated">İşaretli</button>
+              <button id="showOriginalBtn" class="tab-btn" type="button" data-i18n="tabOriginal">Orijinal</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="image-frame">
+              <img id="resultImg" class="result-image" alt="Analysis result" />
+            </div>
+            <div id="thumbStrip" class="thumb-strip" style="display: none;"></div>
+            <div class="image-footnote">
+              <span id="metaFile"></span>
+              <span id="metaDamageCount"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center: Body Diagram -->
+        <div class="card">
+          <div class="panel-top">
+            <h3 data-i18n="panelDiagram">Gövde Şeması</h3>
+          </div>
+          <div class="diagram-body">
+            <svg class="car-svg" viewBox="0 0 240 440" xmlns="http://www.w3.org/2000/svg" aria-label="Vehicle body diagram">
+              <text x="120" y="14" class="svg-label" data-i18n="svgFront">ÖN</text>
+              <text x="120" y="434" class="svg-label" data-i18n="svgRear">ARKA</text>
+              <text x="12" y="224" class="svg-label" data-i18n="svgLeft">SOL</text>
+              <text x="228" y="224" class="svg-label" data-i18n="svgRight">SAĞ</text>
+
+              <rect class="car-wheel" x="30" y="78" width="10" height="46" rx="4" />
+              <rect class="car-wheel" x="200" y="78" width="10" height="46" rx="4" />
+              <rect class="car-wheel" x="30" y="314" width="10" height="46" rx="4" />
+              <rect class="car-wheel" x="200" y="314" width="10" height="46" rx="4" />
+
+              <path id="part-front-bumper" class="car-part" d="M 52 38 Q 120 18 188 38 Q 196 44 192 56 L 48 56 Q 44 44 52 38 Z"><title>Ön Tampon</title></path>
+              <path id="part-left_headlight" class="car-part" d="M 48 44 Q 60 39 74 42 L 72 55 L 48 55 Z"><title>Sol Ön Far</title></path>
+              <path id="part-right_headlight" class="car-part" d="M 192 44 Q 180 39 166 42 L 168 55 L 192 55 Z"><title>Sağ Ön Far</title></path>
+              <path id="part-hood" class="car-part" d="M 67 59 L 173 59 Q 174 96 168 134 L 72 134 Q 66 96 67 59 Z"><title>Kaput</title></path>
+              <path id="part-left_fender" class="car-part" d="M 46 59 L 64 59 L 69 136 L 42 136 Q 38 96 46 59 Z"><title>Sol Ön Çamurluk</title></path>
+              <path id="part-right_fender" class="car-part" d="M 176 59 L 194 59 Q 202 96 198 136 L 171 136 Z"><title>Sağ Ön Çamurluk</title></path>
+              <path id="part-left_mirror" class="car-part" d="M 41 144 L 26 148 Q 22 154 27 162 L 41 161 Z"><title>Sol Ayna</title></path>
+              <path id="part-right_mirror" class="car-part" d="M 199 144 L 214 148 Q 218 154 213 162 L 199 161 Z"><title>Sağ Ayna</title></path>
+              <path id="part-windshield" class="car-part glass-part" d="M 71 137 L 169 137 L 162 178 Q 120 174 78 178 Z"><title>Ön Cam</title></path>
+              <path id="part-left_front-door" class="car-part" d="M 42 139 L 68 139 L 74 180 L 74 224 L 41 224 Z"><title>Sol Ön Kapı</title></path>
+              <path id="part-right_front-door" class="car-part" d="M 172 139 L 198 139 L 199 224 L 166 224 L 166 180 Z"><title>Sağ Ön Kapı</title></path>
+              <path id="part-roof" class="car-part" d="M 78 182 Q 120 178 162 182 L 162 290 Q 120 294 78 290 Z"><title>Tavan</title></path>
+              <path id="part-left_back-door" class="car-part" d="M 41 227 L 74 227 L 74 294 L 42 294 Z"><title>Sol Arka Kapı</title></path>
+              <path id="part-right_back-door" class="car-part" d="M 166 227 L 199 227 L 198 294 L 166 294 Z"><title>Sağ Arka Kapı</title></path>
+              <path id="part-back-windshield" class="car-part glass-part" d="M 78 293 Q 120 297 162 293 L 168 332 L 72 332 Z"><title>Arka Cam</title></path>
+              <path id="part-left_quarter-panel" class="car-part" d="M 42 297 L 73 297 L 66 384 L 46 384 Q 38 344 42 297 Z"><title>Sol Arka Çamurluk</title></path>
+              <path id="part-right_quarter-panel" class="car-part" d="M 167 297 L 198 297 Q 202 344 194 384 L 174 384 Z"><title>Sağ Arka Çamurluk</title></path>
+              <path id="part-trunk" class="car-part" d="M 71 335 L 169 335 L 172 384 L 68 384 Z"><title>Bagaj Kapağı</title></path>
+              <path id="part-left_tail-light" class="car-part" d="M 47 386 L 73 386 L 71 398 Q 56 399 47 395 Z"><title>Sol Stop</title></path>
+              <path id="part-right_tail-light" class="car-part" d="M 167 386 L 193 386 L 193 395 Q 184 399 169 398 Z"><title>Sağ Stop</title></path>
+              <path id="part-back-bumper" class="car-part" d="M 52 387 L 188 387 Q 194 399 186 406 Q 120 421 54 406 Q 46 399 52 387 Z"><title>Arka Tampon</title></path>
+
+              <text x="120" y="99" class="svg-part-text" data-i18n="svgHood">Kaput</text>
+              <text x="120" y="238" class="svg-part-text" data-i18n="svgRoof">Tavan</text>
+              <text x="120" y="363" class="svg-part-text" data-i18n="svgTrunk">Bagaj</text>
+            </svg>
+
+            <div class="legend">
+              <div class="legend-item">
+                <span class="legend-dot" style="background: var(--red-fill); border-color: var(--red-text);"></span>
+                <span data-i18n="legReplace">Değişen</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-dot" style="background: var(--amber-fill); border-color: var(--amber-text);"></span>
+                <span data-i18n="legPaint">Boya / Onarım</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-dot" style="background: var(--green-fill); border-color: var(--green-text);"></span>
+                <span data-i18n="legPdr">PDR / Rötuş</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-dot" style="background: #ffffff; border-color: #a1a1aa;"></span>
+                <span data-i18n="legNone">İşlem Yok</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Panel Decisions & RAG -->
+        <div class="card">
+          <div class="panel-top">
+            <h3 data-i18n="panelDecisions">Parça Bazlı Ön Karar</h3>
+          </div>
+          <div class="panel-body">
+            <div id="noDamageBox" class="empty-state" style="display: none;" data-i18n="noDamage">
+              Fotoğraflarda belirgin bir araç hasarı tespit edilmedi.
+            </div>
+
+            <div id="reportContent">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-i18n="thPart">Parça</th>
+                    <th data-i18n="thDecision">Karar</th>
+                    <th data-i18n="thDuration">Süre</th>
+                  </tr>
+                </thead>
+                <tbody id="partsTableBody"></tbody>
+              </table>
+
+              <div id="checklistBlock" class="block-divider">
+                <div class="block-title" data-i18n="checklistTitle">Sökümde Kontrol Edilecekler</div>
+                <ul id="checklistUl" class="checklist"></ul>
+              </div>
+
+              <details id="ragDetails" class="rag-details">
+                <summary>
+                  <span data-i18n="ragSummary">RAG Kaynakları ve Teknik Gerekçe</span>
+                  <span class="rag-summary-meta">
+                    <span id="ragCountPill">0 kaynak</span>
+                    <span class="rag-chevron">&#9662;</span>
+                  </span>
+                </summary>
+                <div class="rag-body">
+                  <div id="reasonsBlock">
+                    <div class="rag-subtitle" data-i18n="ragReasonsTitle">Karar Gerekçeleri</div>
+                    <ul id="reasonsList" class="reason-list"></ul>
+                  </div>
+                  <div id="sourcesBlock">
+                    <div class="rag-subtitle" data-i18n="ragSourcesTitle">Kullanılan Bilgi Tabanı Bölümleri</div>
+                    <ul id="sourcesList" class="source-list"></ul>
+                  </div>
+                  <div id="ragModeNote" class="rag-mode-note"></div>
+                </div>
+              </details>
+            </div>
+
+            <div id="noticeText" class="notice"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const MAX_FILES = 6;
+    const I18N = {
+      tr: {
+        pageTitle: "Eksper Ön Onay",
+        brandName: "Eksper Ön Onay",
+        brandSub: "Araç Hasar Değerlendirme",
+        uploadTitle: "Hasar Fotoğrafları",
+        uploadDesc: "Aynı araca ait 1 ile 6 arasında fotoğraf yükleyin. Aynı parçalar otomatik tekilleştirilir.",
+        dropTitle: "Fotoğrafları sürükleyin veya seçin",
+        dropHint: "JPG, JPEG veya PNG — en fazla 6 dosya, maks. 8 MB",
+        analyzeSingle: "Hasarı Analiz Et",
+        analyzeMulti: (n) => `${n} Fotoğrafı Analiz Et`,
+        addBtn: "Ekle",
+        clearBtn: "Temizle",
+        removeTitle: "Kaldır",
+        errFormat: (f) => `Desteklenmeyen dosya: ${f}. Yalnızca JPG, JPEG veya PNG yükleyin.`,
+        errSize: (f) => `${f} 8 MB sınırını aşıyor.`,
+        errMax: (m) => `En fazla ${m} fotoğraf yükleyebilirsiniz.`,
+        errServer: "Sunucuya bağlanılamadı.",
+        errAnalyze: "Analiz sırasında bir hata oluştu.",
+        loadingTitle: "Analiz ediliyor",
+        loadingSingle: "Hasarlı parçalar tespit ediliyor ve ön rapor hazırlanıyor...",
+        loadingMulti: (n) => `${n} fotoğraf analiz ediliyor ve açılar birleştiriliyor...`,
+        reportTitle: "Ön Değerlendirme Raporu",
+        printBtn: "Yazdır",
+        newBtn: "Yeni Analiz",
+        statParts: "Etkilenen Parça",
+        statReplace: "Değişen Önerisi",
+        statDelivery: "Tahmini Teslim",
+        statLabor: "Tahmini İşçilik",
+        panelPhotos: "Görseller",
+        tabAnnotated: "İşaretli",
+        tabOriginal: "Orijinal",
+        panelDiagram: "Gövde Şeması",
+        svgFront: "ÖN",
+        svgRear: "ARKA",
+        svgLeft: "SOL",
+        svgRight: "SAĞ",
+        svgHood: "Kaput",
+        svgRoof: "Tavan",
+        svgTrunk: "Bagaj",
+        legReplace: "Değişen",
+        legPaint: "Boya / Onarım",
+        legPdr: "PDR / Rötuş",
+        legNone: "İşlem Yok",
+        panelDecisions: "Parça Bazlı Ön Karar",
+        noDamage: "Fotoğraflarda belirgin bir araç hasarı tespit edilmedi.",
+        thPart: "Parça",
+        thDecision: "Karar",
+        thDuration: "Süre",
+        checklistTitle: "Sökümde Kontrol Edilecekler",
+        ragSummary: "RAG Kaynakları ve Teknik Gerekçe",
+        ragSourcesCount: (n) => `${n} kaynak`,
+        ragReasonsTitle: "Karar Gerekçeleri",
+        ragSourcesTitle: "Kullanılan Bilgi Tabanı Bölümleri",
+        ragModeEmbed: "Hibrit RAG (Kural tabanlı parça eşleştirme + OpenAI vektör araması)",
+        ragModeLocal: "Hibrit RAG (Kural tabanlı parça eşleştirme + yerel anahtar kelime araması)",
+        metaPhotos: (n, s) => s ? `${n} fotoğraf · ${s} sn` : `${n} fotoğraf`,
+        imgPartCount: (n) => n > 0 ? `${n} parça` : "Hasar yok",
+        fallbackImg: (i) => `Görsel ${i}`,
+        defaultNotice: "Bu ön değerlendirme fotoğrafa dayanır; nihai işlem ve poliçe kapsamı fiziki eksper kontrolüyle kesinleşir.",
+        svgTitles: {
+          "part-front-bumper": "Ön Tampon",
+          "part-left_headlight": "Sol Ön Far",
+          "part-right_headlight": "Sağ Ön Far",
+          "part-hood": "Kaput",
+          "part-left_fender": "Sol Ön Çamurluk",
+          "part-right_fender": "Sağ Ön Çamurluk",
+          "part-left_mirror": "Sol Ayna",
+          "part-right_mirror": "Sağ Ayna",
+          "part-windshield": "Ön Cam",
+          "part-left_front-door": "Sol Ön Kapı",
+          "part-right_front-door": "Sağ Ön Kapı",
+          "part-roof": "Tavan",
+          "part-left_back-door": "Sol Arka Kapı",
+          "part-right_back-door": "Sağ Arka Kapı",
+          "part-back-windshield": "Arka Cam",
+          "part-left_quarter-panel": "Sol Arka Çamurluk",
+          "part-right_quarter-panel": "Sağ Arka Çamurluk",
+          "part-trunk": "Bagaj Kapağı",
+          "part-left_tail-light": "Sol Stop",
+          "part-right_tail-light": "Sağ Stop",
+          "part-back-bumper": "Arka Tampon",
+        },
+      },
+      en: {
+        pageTitle: "Preliminary Auto Appraisal",
+        brandName: "Preliminary Appraisal",
+        brandSub: "Vehicle Damage Assessment",
+        uploadTitle: "Damage Photos",
+        uploadDesc: "Upload 1 to 6 photos of the same vehicle. Overlapping panels across angles are automatically deduplicated.",
+        dropTitle: "Drag & drop photos or click to browse",
+        dropHint: "JPG, JPEG or PNG — up to 6 files, max 8 MB each",
+        analyzeSingle: "Analyze Damage",
+        analyzeMulti: (n) => `Analyze ${n} Photos`,
+        addBtn: "Add",
+        clearBtn: "Clear",
+        removeTitle: "Remove",
+        errFormat: (f) => `Unsupported file: ${f}. Please upload JPG, JPEG, or PNG only.`,
+        errSize: (f) => `${f} exceeds the 8 MB limit.`,
+        errMax: (m) => `You can upload at most ${m} photos.`,
+        errServer: "Could not connect to the server.",
+        errAnalyze: "An error occurred during analysis.",
+        loadingTitle: "Analyzing",
+        loadingSingle: "Detecting damaged panels and generating preliminary appraisal...",
+        loadingMulti: (n) => `Analyzing ${n} photos and merging multi-angle detections...`,
+        reportTitle: "Preliminary Appraisal Report",
+        printBtn: "Print",
+        newBtn: "New Analysis",
+        statParts: "Affected Panels",
+        statReplace: "Replace Actions",
+        statDelivery: "Est. Turnaround",
+        statLabor: "Est. Labor",
+        panelPhotos: "Photos",
+        tabAnnotated: "Annotated",
+        tabOriginal: "Original",
+        panelDiagram: "Body Diagram",
+        svgFront: "FRONT",
+        svgRear: "REAR",
+        svgLeft: "LEFT",
+        svgRight: "RIGHT",
+        svgHood: "Hood",
+        svgRoof: "Roof",
+        svgTrunk: "Trunk",
+        legReplace: "Replace",
+        legPaint: "Paint / Repair",
+        legPdr: "PDR / Polish",
+        legNone: "No Action",
+        panelDecisions: "Panel-Level Decisions",
+        noDamage: "No visible vehicle damage was detected in the uploaded photos.",
+        thPart: "Panel",
+        thDecision: "Action",
+        thDuration: "Time",
+        checklistTitle: "Disassembly Inspection Checklist",
+        ragSummary: "RAG Sources & Technical Rationale",
+        ragSourcesCount: (n) => `${n} sources`,
+        ragReasonsTitle: "Decision Rationale",
+        ragSourcesTitle: "Retrieved Knowledge Base Sections",
+        ragModeEmbed: "Hybrid RAG (Deterministic part matching + OpenAI vector retrieval over Turkish statutory KB)",
+        ragModeLocal: "Hybrid RAG (Deterministic part matching + local keyword retrieval)",
+        metaPhotos: (n, s) => s ? `${n} photo${n > 1 ? "s" : ""} · ${s} s` : `${n} photo${n > 1 ? "s" : ""}`,
+        imgPartCount: (n) => n > 0 ? `${n} panel${n > 1 ? "s" : ""}` : "No damage",
+        fallbackImg: (i) => `Photo ${i}`,
+        defaultNotice: "This preliminary assessment is photo-based; final repair scope and policy coverage require physical adjuster inspection.",
+        svgTitles: {
+          "part-front-bumper": "Front Bumper",
+          "part-left_headlight": "Left Headlight",
+          "part-right_headlight": "Right Headlight",
+          "part-hood": "Hood",
+          "part-left_fender": "Left Front Fender",
+          "part-right_fender": "Right Front Fender",
+          "part-left_mirror": "Left Mirror",
+          "part-right_mirror": "Right Mirror",
+          "part-windshield": "Windshield",
+          "part-left_front-door": "Left Front Door",
+          "part-right_front-door": "Right Front Door",
+          "part-roof": "Roof",
+          "part-left_back-door": "Left Rear Door",
+          "part-right_back-door": "Right Rear Door",
+          "part-back-windshield": "Rear Windshield",
+          "part-left_quarter-panel": "Left Quarter Panel",
+          "part-right_quarter-panel": "Right Quarter Panel",
+          "part-trunk": "Trunk Lid",
+          "part-left_tail-light": "Left Taillight",
+          "part-right_tail-light": "Right Taillight",
+          "part-back-bumper": "Rear Bumper",
+        },
+      },
+    };
+
+    const langTrBtn = document.getElementById("langTrBtn");
+    const langEnBtn = document.getElementById("langEnBtn");
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const previewListBox = document.getElementById("previewListBox");
+    const previewGrid = document.getElementById("previewGrid");
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const addMoreBtn = document.getElementById("addMoreBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const errorBanner = document.getElementById("errorBanner");
+
+    const uploadSection = document.getElementById("uploadSection");
+    const loadingSection = document.getElementById("loadingSection");
+    const loadingText = document.getElementById("loadingText");
+    const resultSection = document.getElementById("resultSection");
+    const resultMeta = document.getElementById("resultMeta");
+    const newPhotoBtn = document.getElementById("newPhotoBtn");
+    const printBtn = document.getElementById("printBtn");
+
+    const kpiParts = document.getElementById("kpiParts");
+    const kpiReplace = document.getElementById("kpiReplace");
+    const metricDays = document.getElementById("metricDays");
+    const metricHours = document.getElementById("metricHours");
+
+    const resultImg = document.getElementById("resultImg");
+    const thumbStrip = document.getElementById("thumbStrip");
+    const showAnnotatedBtn = document.getElementById("showAnnotatedBtn");
+    const showOriginalBtn = document.getElementById("showOriginalBtn");
+    const metaFile = document.getElementById("metaFile");
+    const metaDamageCount = document.getElementById("metaDamageCount");
+
+    const noDamageBox = document.getElementById("noDamageBox");
+    const reportContent = document.getElementById("reportContent");
+    const partsTableBody = document.getElementById("partsTableBody");
+    const checklistBlock = document.getElementById("checklistBlock");
+    const checklistUl = document.getElementById("checklistUl");
+    const ragDetails = document.getElementById("ragDetails");
+    const ragCountPill = document.getElementById("ragCountPill");
+    const reasonsBlock = document.getElementById("reasonsBlock");
+    const reasonsList = document.getElementById("reasonsList");
+    const sourcesBlock = document.getElementById("sourcesBlock");
+    const sourcesList = document.getElementById("sourcesList");
+    const ragModeNote = document.getElementById("ragModeNote");
+    const noticeText = document.getElementById("noticeText");
+
+    let currentLang = localStorage.getItem("eksper_lang") === "en" ? "en" : "tr";
+    let lastResultData = null;
+    let selectedEntries = [];
+    let resultImages = [];
+    let activeImgIdx = 0;
+    let showingAnnotated = true;
+
+    function t() {
+      return I18N[currentLang] || I18N.tr;
+    }
+
+    function applyLanguage(lang) {
+      currentLang = lang === "en" ? "en" : "tr";
+      localStorage.setItem("eksper_lang", currentLang);
+      document.documentElement.lang = currentLang;
+      const dict = t();
+      document.title = dict.pageTitle;
+      langTrBtn.classList.toggle("active", currentLang === "tr");
+      langEnBtn.classList.toggle("active", currentLang === "en");
+
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key]) el.textContent = dict[key];
+      });
+
+      Object.entries(dict.svgTitles).forEach(([id, label]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (!el.classList.contains("part-degisen") && !el.classList.contains("part-boya") && !el.classList.contains("part-pdr") && !el.classList.contains("part-kontrol")) {
+          const titleEl = el.querySelector("title");
+          if (titleEl) titleEl.textContent = label;
+        }
+      });
+
+      renderUploadPreviews();
+      if (lastResultData && resultSection.style.display === "block") {
+        updateActiveImageView();
+        const photoCount = lastResultData.gorsel_sayisi || resultImages.length;
+        const secs = lastResultData.islem_suresi_ms ? (lastResultData.islem_suresi_ms / 1000).toFixed(1) : "";
+        resultMeta.textContent = dict.metaPhotos(photoCount, secs);
+        const sources = lastResultData.rag_kaynaklari || [];
+        ragCountPill.textContent = dict.ragSourcesCount(sources.length);
+        if (lastResultData.retrieval_mode === "hybrid_openai_embeddings") {
+          ragModeNote.textContent = dict.ragModeEmbed;
+        } else if (lastResultData.retrieval_mode) {
+          ragModeNote.textContent = dict.ragModeLocal;
+        }
+      }
+    }
+
+    function showError(msg) {
+      errorBanner.textContent = msg;
+      errorBanner.style.display = "block";
+    }
+
+    function clearError() {
+      errorBanner.textContent = "";
+      errorBanner.style.display = "none";
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return "";
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function renderUploadPreviews() {
+      const dict = t();
+      if (selectedEntries.length === 0) {
+        previewListBox.style.display = "none";
+        dropzone.style.display = "block";
+        analyzeBtn.textContent = dict.analyzeSingle;
+        return;
+      }
+      dropzone.style.display = "none";
+      previewListBox.style.display = "block";
+      addMoreBtn.style.display = selectedEntries.length < MAX_FILES ? "inline-flex" : "none";
+      analyzeBtn.textContent =
+        selectedEntries.length === 1
+          ? dict.analyzeSingle
+          : dict.analyzeMulti(selectedEntries.length);
+
+      previewGrid.innerHTML = selectedEntries.map((entry, idx) => `
+        <div class="thumb-item">
+          <img src="${entry.originalUrl}" alt="${escapeHtml(entry.file.name)}" />
+          <button class="thumb-remove" type="button" data-idx="${idx}" title="${escapeHtml(dict.removeTitle)}">×</button>
+          <div class="thumb-meta">
+            <div class="thumb-caption">${escapeHtml(entry.file.name)}</div>
+            <div class="thumb-size">${formatBytes(entry.file.size)}</div>
+          </div>
+        </div>
+      `).join("");
+
+      previewGrid.querySelectorAll(".thumb-remove").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.idx);
+          selectedEntries.splice(idx, 1);
+          renderUploadPreviews();
+        });
+      });
+    }
+
+    function addFiles(fileList) {
+      clearError();
+      const dict = t();
+      const incoming = Array.from(fileList || []);
+      for (const file of incoming) {
+        const ext = (file.name.split(".").pop() || "").toLowerCase();
+        if (!["jpg", "jpeg", "png"].includes(ext) || !["image/jpeg", "image/png"].includes(file.type)) {
+          showError(dict.errFormat(file.name));
+          continue;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          showError(dict.errSize(file.name));
+          continue;
+        }
+        if (selectedEntries.length >= MAX_FILES) {
+          showError(dict.errMax(MAX_FILES));
+          break;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          selectedEntries.push({ file, originalUrl: e.target.result });
+          renderUploadPreviews();
+        };
+        reader.readAsDataURL(file);
+      }
+      fileInput.value = "";
+    }
+
+    function resetDiagram() {
+      const dict = t();
+      document.querySelectorAll(".car-part").forEach((el) => {
+        el.classList.remove("part-degisen", "part-boya", "part-pdr", "part-kontrol", "highlighted");
+        const titleEl = el.querySelector("title");
+        if (titleEl && dict.svgTitles[el.id]) titleEl.textContent = dict.svgTitles[el.id];
+      });
+    }
+
+    function highlightPart(svgId, on) {
+      if (!svgId) return;
+      const el = document.getElementById(svgId);
+      if (el) el.classList.toggle("highlighted", on);
+      partsTableBody.querySelectorAll(`tr[data-svg-id="${svgId}"]`).forEach((tr) => {
+        tr.classList.toggle("row-highlighted", on);
+      });
+    }
+
+    function severityClass(karar) {
+      const k = (karar || "").toLowerCase();
+      if (k.includes("değişen") || k.includes("degisen") || k.includes("replace")) {
+        return { badge: "badge-degisen", svg: "part-degisen", rank: 4 };
+      }
+      if (k.includes("boya") || k.includes("plastik") || k.includes("paint") || k.includes("plastic")) {
+        return { badge: "badge-boya", svg: "part-boya", rank: 3 };
+      }
+      if (k.includes("pdr") || k.includes("pasta") || k.includes("polish")) {
+        return { badge: "badge-pdr", svg: "part-pdr", rank: 2 };
+      }
+      return { badge: "badge-kontrol", svg: "part-kontrol", rank: 1 };
+    }
+
+    function resolveSvgPartId(item) {
+      const code = (item.parca_kodu || "").trim();
+      if (code && document.getElementById(`part-${code}`)) {
+        return `part-${code}`;
+      }
+      const name = (item.parca || "").toLowerCase();
+      if (name.includes("ön tampon") || name.includes("front bumper")) return "part-front-bumper";
+      if (name.includes("arka tampon") || name.includes("rear bumper") || name.includes("back bumper")) return "part-back-bumper";
+      if (name.includes("kaput") || name.includes("hood")) return "part-hood";
+      if (name.includes("tavan") || name.includes("roof")) return "part-roof";
+      if (name.includes("bagaj") || name.includes("trunk")) return "part-trunk";
+      if (name.includes("ön cam") || (name.includes("windshield") && !name.includes("rear"))) return "part-windshield";
+      if (name.includes("arka cam") || name.includes("rear windshield")) return "part-back-windshield";
+      if (name.includes("sol ön kapı") || name.includes("left front door")) return "part-left_front-door";
+      if (name.includes("sağ ön kapı") || name.includes("right front door")) return "part-right_front-door";
+      if (name.includes("sol arka kapı") || name.includes("left rear door") || name.includes("left back door")) return "part-left_back-door";
+      if (name.includes("sağ arka kapı") || name.includes("right rear door") || name.includes("right back door")) return "part-right_back-door";
+      if (name.includes("sol ön çamurluk") || name.includes("left front fender") || name.includes("left fender")) return "part-left_fender";
+      if (name.includes("sağ ön çamurluk") || name.includes("right front fender") || name.includes("right fender")) return "part-right_fender";
+      if (name.includes("sol arka çamurluk") || name.includes("left quarter")) return "part-left_quarter-panel";
+      if (name.includes("sağ arka çamurluk") || name.includes("right quarter")) return "part-right_quarter-panel";
+      if (name.includes("sol ayna") || name.includes("left mirror")) return "part-left_mirror";
+      if (name.includes("sağ ayna") || name.includes("right mirror")) return "part-right_mirror";
+      if ((name.includes("sol") && name.includes("far")) || name.includes("left headlight")) return "part-left_headlight";
+      if ((name.includes("sağ") && name.includes("far")) || name.includes("right headlight")) return "part-right_headlight";
+      if ((name.includes("sol") && name.includes("stop")) || name.includes("left tail")) return "part-left_tail-light";
+      if ((name.includes("sağ") && name.includes("stop")) || name.includes("right tail")) return "part-right_tail-light";
+      return null;
+    }
+
+    function updateActiveImageView() {
+      const curr = resultImages[activeImgIdx];
+      if (!curr) return;
+      const dict = t();
+      resultImg.src = showingAnnotated ? curr.annotatedUrl : curr.originalUrl;
+      metaFile.textContent = `${curr.filename} (${activeImgIdx + 1}/${resultImages.length})`;
+      metaDamageCount.textContent = dict.imgPartCount(curr.hasarSayisi);
+      showAnnotatedBtn.classList.toggle("active", showingAnnotated);
+      showOriginalBtn.classList.toggle("active", !showingAnnotated);
+
+      thumbStrip.querySelectorAll(".strip-btn").forEach((b, i) => {
+        b.classList.toggle("active", i === activeImgIdx);
+      });
+    }
+
+    function resetAll() {
+      selectedEntries = [];
+      resultImages = [];
+      lastResultData = null;
+      activeImgIdx = 0;
+      showingAnnotated = true;
+      fileInput.value = "";
+      clearError();
+      resetDiagram();
+      ragDetails.open = false;
+      renderUploadPreviews();
+      loadingSection.style.display = "none";
+      resultSection.style.display = "none";
+      uploadSection.style.display = "block";
+    }
+
+    function renderResult(data) {
+      lastResultData = data;
+      const dict = t();
+      resetDiagram();
+      const srvImages = data.images || [];
+      resultImages = srvImages.map((img, i) => ({
+        filename: img.filename || dict.fallbackImg(i + 1),
+        hasarSayisi: img.hasar_sayisi || 0,
+        originalUrl: (selectedEntries[i] && selectedEntries[i].originalUrl) || img.annotated_image,
+        annotatedUrl: img.annotated_image || (selectedEntries[i] && selectedEntries[i].originalUrl) || "",
+      }));
+
+      activeImgIdx = 0;
+      showingAnnotated = true;
+
+      if (resultImages.length > 1) {
+        thumbStrip.style.display = "flex";
+        thumbStrip.innerHTML = resultImages.map((img, i) => `
+          <button class="strip-btn ${i === 0 ? "active" : ""}" type="button" data-idx="${i}" title="${escapeHtml(img.filename)}">
+            <img src="${img.annotatedUrl}" alt="${escapeHtml(img.filename)}" />
+          </button>
+        `).join("");
+        thumbStrip.querySelectorAll(".strip-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            activeImgIdx = Number(btn.dataset.idx);
+            updateActiveImageView();
+          });
+        });
+      } else {
+        thumbStrip.style.display = "none";
+        thumbStrip.innerHTML = "";
+      }
+
+      updateActiveImageView();
+      const photoCount = data.gorsel_sayisi || resultImages.length;
+      const secs = data.islem_suresi_ms ? (data.islem_suresi_ms / 1000).toFixed(1) : "";
+      resultMeta.textContent = dict.metaPhotos(photoCount, secs);
+
+      const rapor = data.rapor || {};
+      const decisions = rapor.parca_kararlari || [];
+
+      const replaceCount = decisions.filter((d) => {
+        const k = (d.karar || "").toLowerCase();
+        return k.includes("değişen") || k.includes("degisen") || k.includes("replace");
+      }).length;
+
+      kpiParts.textContent = String(decisions.length);
+      kpiReplace.textContent = String(replaceCount);
+      metricDays.textContent = rapor.tahmini_teslim_gun || "-";
+      metricHours.textContent = rapor.tahmini_iscilik_saat || "-";
+
+      if (!data.hasar_tespit_edildi || decisions.length === 0) {
+        noDamageBox.style.display = "block";
+        reportContent.style.display = "none";
+      } else {
+        noDamageBox.style.display = "none";
+        reportContent.style.display = "block";
+
+        const appliedRank = {};
+        decisions.forEach((item) => {
+          const svgId = resolveSvgPartId(item);
+          if (!svgId) return;
+          const el = document.getElementById(svgId);
+          if (!el) return;
+          const cls = severityClass(item.karar);
+          if (!appliedRank[svgId] || cls.rank > appliedRank[svgId]) {
+            el.classList.remove("part-degisen", "part-boya", "part-pdr", "part-kontrol");
+            el.classList.add(cls.svg);
+            appliedRank[svgId] = cls.rank;
+            const titleEl = el.querySelector("title");
+            if (titleEl) {
+              titleEl.textContent = `${item.parca}: ${item.karar} (${item.hasar || ""})`;
+            }
+          }
+        });
+
+        partsTableBody.innerHTML = decisions.map((item) => {
+          const cls = severityClass(item.karar);
+          const svgId = resolveSvgPartId(item) || "";
+          return `
+            <tr data-svg-id="${escapeHtml(svgId)}">
+              <td>
+                <div class="part-name">${escapeHtml(item.parca)}</div>
+                <div class="part-sub">${escapeHtml(item.hasar)}</div>
+              </td>
+              <td>
+                <span class="badge ${cls.badge}">${escapeHtml(item.karar)}</span>
+              </td>
+              <td class="duration-cell">${escapeHtml(item.tahmini_sure || "-")}</td>
+            </tr>
+          `;
+        }).join("");
+
+        partsTableBody.querySelectorAll("tr[data-svg-id]").forEach((tr) => {
+          const svgId = tr.dataset.svgId;
+          if (!svgId) return;
+          tr.addEventListener("mouseenter", () => highlightPart(svgId, true));
+          tr.addEventListener("mouseleave", () => highlightPart(svgId, false));
+        });
+
+        const checks = rapor.sokum_kontrol || [];
+        if (checks.length > 0) {
+          checklistBlock.style.display = "block";
+          checklistUl.innerHTML = checks.map((c) => `<li>${escapeHtml(c)}</li>`).join("");
+        } else {
+          checklistBlock.style.display = "none";
+        }
+
+        ragDetails.open = false;
+        const reasonsWithText = decisions.filter((d) => d.neden);
+        if (reasonsWithText.length > 0) {
+          reasonsBlock.style.display = "block";
+          reasonsList.innerHTML = reasonsWithText.map((item) => `
+            <li class="reason-item">
+              <span class="reason-head">${escapeHtml(item.parca)} (${escapeHtml(item.karar)})</span>
+              <span class="reason-desc">${escapeHtml(item.neden)}</span>
+            </li>
+          `).join("");
+        } else {
+          reasonsBlock.style.display = "none";
+          reasonsList.innerHTML = "";
+        }
+
+        const sources = data.rag_kaynaklari || [];
+        ragCountPill.textContent = dict.ragSourcesCount(sources.length);
+        if (sources.length > 0) {
+          sourcesBlock.style.display = "block";
+          sourcesList.innerHTML = sources.map((src) => `
+            <li class="source-item">
+              <span class="source-file-tag">${escapeHtml(src.kaynak)}</span>
+              <span>${escapeHtml(src.baslik)}</span>
+            </li>
+          `).join("");
+        } else {
+          sourcesBlock.style.display = "none";
+          sourcesList.innerHTML = "";
+        }
+
+        if (data.retrieval_mode === "hybrid_openai_embeddings") {
+          ragModeNote.textContent = dict.ragModeEmbed;
+        } else if (data.retrieval_mode) {
+          ragModeNote.textContent = dict.ragModeLocal;
+        } else {
+          ragModeNote.textContent = "";
+        }
+      }
+
+      noticeText.textContent = rapor.not || dict.defaultNotice;
+
+      loadingSection.style.display = "none";
+      resultSection.style.display = "block";
+    }
+
+    document.querySelectorAll(".car-part").forEach((el) => {
+      el.addEventListener("mouseenter", () => {
+        if (el.classList.contains("part-degisen") || el.classList.contains("part-boya") || el.classList.contains("part-pdr") || el.classList.contains("part-kontrol")) {
+          highlightPart(el.id, true);
+        }
+      });
+      el.addEventListener("mouseleave", () => highlightPart(el.id, false));
+    });
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    addMoreBtn.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    fileInput.addEventListener("change", (e) => addFiles(e.target.files));
+
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      addFiles(e.dataTransfer.files);
+    });
+
+    langTrBtn.addEventListener("click", () => applyLanguage("tr"));
+    langEnBtn.addEventListener("click", () => applyLanguage("en"));
+
+    clearBtn.addEventListener("click", resetAll);
+    newPhotoBtn.addEventListener("click", resetAll);
+    printBtn.addEventListener("click", () => window.print());
+
+    showAnnotatedBtn.addEventListener("click", () => {
+      showingAnnotated = true;
+      updateActiveImageView();
+    });
+
+    showOriginalBtn.addEventListener("click", () => {
+      showingAnnotated = false;
+      updateActiveImageView();
+    });
+
+    analyzeBtn.addEventListener("click", async () => {
+      if (selectedEntries.length === 0) return;
+      clearError();
+      const dict = t();
+      uploadSection.style.display = "none";
+      loadingText.textContent =
+        selectedEntries.length === 1
+          ? dict.loadingSingle
+          : dict.loadingMulti(selectedEntries.length);
+      loadingSection.style.display = "block";
+
+      const formData = new FormData();
+      selectedEntries.forEach((entry) => formData.append("files", entry.file));
+      formData.append("lang", currentLang);
+
+      try {
+        const res = await fetch("/api/analyze", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || dict.errAnalyze);
+        renderResult(data);
+      } catch (err) {
+        loadingSection.style.display = "none";
+        uploadSection.style.display = "block";
+        showError(err.message || dict.errServer);
+      }
+    });
+
+    applyLanguage(currentLang);
+  </script>
+</body>
+</html>

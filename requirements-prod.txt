@@ -1,0 +1,19 @@
+# Production CPU-only dependencies for FastAPI + Dual-ONNX Segmentation + Hybrid RAG
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Core web server
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+python-dotenv>=1.0.1
+
+# OpenAI Responses & Embeddings API
+openai>=1.60.0
+
+# Vision & ONNX CPU inference (CPU-only torch keeps Docker image lightweight on EC2)
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+onnxruntime>=1.20.0
+torch>=2.4.0
+torchvision>=0.19.0
+ultralytics>=8.3.0

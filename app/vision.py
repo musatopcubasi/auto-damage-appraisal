@@ -178,6 +178,16 @@ class VehicleDamageAnalyzer:
         if img_bgr is None:
             raise ValueError(f"Unable to decode image: {image_path}")
         h, w = img_bgr.shape[:2]
+        # Downscale oversized phone photos before mask allocation (models run at 800/768px anyway)
+        max_dim = max(h, w)
+        if max_dim > 1280:
+            scale = 1280.0 / max_dim
+            img_bgr = cv2.resize(
+                img_bgr,
+                (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+            h, w = img_bgr.shape[:2]
         total_image_pixels = h * w
 
         t0 = time.perf_counter()

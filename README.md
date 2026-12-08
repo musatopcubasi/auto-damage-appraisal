@@ -60,7 +60,24 @@ Damage segmentation models were trained on **CarDD + Stanford Cars hard negative
 | `YOLO11m-seg` | Fine-tuned on CarDD + Stanford Cars negatives | 0.762 | 0.606 | 0.754 | 0.571 |
 | **`YOLO26m-seg` (Production)** | **100 epochs on CarDD + Stanford Cars negatives** | **0.784** | **0.624** | **0.778** | **0.593** |
 
-### Per-Class Mask mAP50 (`YOLO26m-seg`)
+### Hard-Negative Training Ablation (Independent Test Sets)
+
+Evaluated on **374 unseen damaged vehicles** (`CarDD test` split) and **150 unseen undamaged vehicles** (`Stanford Cars test` split, never used during training) at `imgsz=800` via [`scripts/eval_hard_negative.py`](scripts/eval_hard_negative.py):
+
+| Metric | `YOLO11m-seg` (Baseline, CarDD only) | `YOLO11m-seg` (+ Hard-Negatives) | **`YOLO26m-seg` (+ Hard-Negatives, Prod)** |
+| :--- | :---: | :---: | :---: |
+| **CarDD Test — Mask Precision** | 0.681 | **0.793** | 0.782 |
+| **CarDD Test — Mask Recall** | 0.603 | 0.737 | **0.749** |
+| **CarDD Test — Mask mAP50** | 0.649 | **0.780** | 0.772 |
+| **CarDD Test — Mask mAP50-95** | 0.474 | **0.581** | 0.576 |
+| **Clean Cars FPR (raw `conf=0.25`)** | 56.0% (`84/150`) | 6.0% (`9/150`) | **0.67% (`1/150`)** |
+| **Clean Cars FP / image (raw `conf=0.25`)** | 0.767 | 0.060 | **0.007** |
+| **Clean Cars FPR (prod class thresholds)** | 20.0% (`30/150`) | 4.0% (`6/150`) | **0.0% (`0/150`)** |
+| **Clean Cars FP / image (prod thresholds)** | 0.260 | 0.040 | **0.000** |
+
+> **Key Takeaway:** Without hard-negative background images, the baseline model flagged **56.0%** of undamaged vehicles as damaged (mostly confusing glossy headlights, wheels, and reflections for `lamp broken`, `tire flat`, and `scratch`). Adding Stanford Cars hard negatives cut raw FPR by **9.3×** on `YOLO11m-seg` while simultaneously improving test Recall (`0.603 → 0.737`). Moving to **`YOLO26m-seg`** further reduced raw FPR to **0.67%** (**0.0%** with class-specific production thresholds) while achieving the highest test Recall (**0.749**).
+
+### Per-Class Mask mAP50 (`YOLO26m-seg`, Validation Set)
 
 | Class | `glass shatter` | `tire flat` | `lamp broken` | `dent` | `scratch` | `crack` | **All (mean)** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

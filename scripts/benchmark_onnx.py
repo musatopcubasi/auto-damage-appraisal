@@ -137,10 +137,10 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
     for p in warmup_imgs:
         img = _read_bgr(p)
         dmg_model.predict(
-            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, retina_masks=True, device="cpu", verbose=False
         )
         parts_model.predict(
-            source=img, imgsz=768, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+            source=img, imgsz=768, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, retina_masks=True, device="cpu", verbose=False
         )
 
     combined_ms: list[float] = []
@@ -151,11 +151,11 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
         img = _read_bgr(p)
         t0 = time.perf_counter()
         dmg_model.predict(
-            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, retina_masks=True, device="cpu", verbose=False
         )
         t1 = time.perf_counter()
         parts_model.predict(
-            source=img, imgsz=768, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+            source=img, imgsz=768, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, retina_masks=True, device="cpu", verbose=False
         )
         t2 = time.perf_counter()
 
@@ -170,7 +170,7 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
         "backend": backend,
         "thread_config": f"torch.set_num_threads({threads})"
         + (" (internal ORT session uses Ultralytics default)" if backend == "onnx" else ""),
-        "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET},
+        "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET, "retina_masks": True},
         "num_images": len(bench_imgs),
         "warmup": warmup,
         "model_size_mb": {"damage": dmg_mb, "parts": parts_mb, "combined": round(dmg_mb + parts_mb, 1)},
@@ -227,7 +227,7 @@ def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str
     return {
         "backend": "pure_onnx",
         "thread_config": f"ort.SessionOptions.intra_op_num_threads={threads}, inter_op=1",
-        "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET},
+        "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET, "retina_masks": True},
         "num_images": len(bench_imgs),
         "warmup": warmup,
         "model_size_mb": {"damage": dmg_mb, "parts": parts_mb, "combined": round(dmg_mb + parts_mb, 1)},

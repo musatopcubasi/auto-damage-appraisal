@@ -1,18 +1,25 @@
-"""Fair End-to-End CPU Inference Benchmark: PyTorch (.pt) vs Ultralytics-ONNX vs Production Pure ONNX.
+"""Standardized End-to-End CPU Benchmark: PyTorch (.pt) vs Ultralytics-ONNX vs Production Pure ONNX.
 
-Methodological guarantees:
-  1. Every backend runs in an isolated child process for true Peak RSS (MB) measurement.
-  2. Every backend runs FULL end-to-end segmentation:
-     Preprocess -> Forward Pass -> Confidence Filter + NMS -> Mask Prototype Decoding + Resize.
-  3. Thread count is explicitly pinned (`torch.set_num_threads(threads)` / `intra_op_num_threads=threads`).
-  4. `Pure ONNX Runtime` benchmarks the exact production class (`app.onnx_seg.OnnxYoloSegmenter`)
-     used by `app/vision.py`, and computes its own independent Mask mAP50 / mAP50-95 on CarDD test.
+Methodological parity guarantees:
+  1. Isolated child processes for true Peak RSS (MB) measurement.
+  2. Identical inference parameters across ALL 3 backends:
+       - Latency benchmark: conf=0.25, iou=0.70, max_det=100, imgsz=800/768, warmup=3, N=50.
+       - Accuracy evaluation: conf=0.001, iou=0.70, max_det=100, imgsz=800 over all 374 CarDD test images.
+  3. Single shared official `pycocotools` COCOeval(iouType="segm") against CarDD's official
+     `instances_test2017.json` for ALL 3 backends (same RLE encoder, same evaluator).
+  4. Explicit thread documentation:
+       - PyTorch: `torch.set_num_threads(threads)`
+       - Pure ONNX: `SessionOptions.intra_op_num_threads = threads`
+       - Ultralytics-ONNX: `torch.set_num_threads(threads)` (internal ORT session uses Ultralytics defaults)
+  5. Direct preprocessing & mask-decoding parity check (mean matched Mask IoU: PyTorch vs Pure ONNX).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
+import io
 import json
 import os
 import platform
@@ -30,9 +37,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-TEST_IMG_DIR = PROJECT_ROOT / "datasets" / "cardd_yolo" / "images" / "test"
-TEST_LBL_DIR = PROJECT_ROOT / "datasets" / "cardd_yolo" / "labels" / "test"
-DATA_YAML = PROJECT_ROOT / "datasets" / "cardd_yolo" / "cardd.yaml"
+TEST_IMG_DIR = PROJECT_ROOT / "CarDD_release" / "CarDD_COCO" / "test2017"
+COCO_TEST_JSON = PROJECT_ROOT / "CarDD_release" / "CarDD_COCO" / "annotations" / "instances_test2017.json"
 OUT_JSON = PROJECT_ROOT / "runs" / "benchmarks" / "onnx_vs_pytorch.json"
 
 WEIGHTS = {
@@ -45,6 +51,15 @@ WEIGHTS = {
         "parts": PROJECT_ROOT / "weights" / "parts_segmentation.onnx",
     },
 }
+
+# Shared inference hyperparameters
+BENCH_CONF = 0.25
+BENCH_IOU = 0.70
+BENCH_MAX_DET = 100
+
+EVAL_CONF = 0.001
+EVAL_IOU = 0.70
+EVAL_MAX_DET = 100
 
 
 def get_peak_rss_mb() -> float:
@@ -121,8 +136,12 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
 
     for p in warmup_imgs:
         img = _read_bgr(p)
-        dmg_model.predict(source=img, imgsz=800, conf=0.25, device="cpu", verbose=False)
-        parts_model.predict(source=img, imgsz=768, conf=0.25, device="cpu", verbose=False)
+        dmg_model.predict(
+            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+        )
+        parts_model.predict(
+            source=img, imgsz=768, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+        )
 
     combined_ms: list[float] = []
     damage_ms: list[float] = []
@@ -131,9 +150,13 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
     for p in bench_imgs:
         img = _read_bgr(p)
         t0 = time.perf_counter()
-        dmg_model.predict(source=img, imgsz=800, conf=0.25, device="cpu", verbose=False)
+        dmg_model.predict(
+            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+        )
         t1 = time.perf_counter()
-        parts_model.predict(source=img, imgsz=768, conf=0.25, device="cpu", verbose=False)
+        parts_model.predict(
+            source=img, imgsz=768, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+        )
         t2 = time.perf_counter()
 
         damage_ms.append((t1 - t0) * 1000.0)
@@ -145,15 +168,12 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
 
     return {
         "backend": backend,
-        "threads": threads,
-        "includes_full_postprocessing": True,
+        "thread_config": f"torch.set_num_threads({threads})"
+        + (" (internal ORT session uses Ultralytics default)" if backend == "onnx" else ""),
+        "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET},
         "num_images": len(bench_imgs),
         "warmup": warmup,
-        "model_size_mb": {
-            "damage": dmg_mb,
-            "parts": parts_mb,
-            "combined": round(dmg_mb + parts_mb, 1),
-        },
+        "model_size_mb": {"damage": dmg_mb, "parts": parts_mb, "combined": round(dmg_mb + parts_mb, 1)},
         "latency_ms": {
             "combined_mean": round(float(np.mean(combined_ms)), 1),
             "combined_p50": round(float(np.percentile(combined_ms, 50)), 1),
@@ -166,7 +186,7 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
 
 
 def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str, Any]:
-    """Full end-to-end production Pure ONNX Runtime benchmark (Preprocess + Inference + NMS + Masks)."""
+    """Full end-to-end production Pure ONNX Runtime benchmark (app.onnx_seg.OnnxYoloSegmenter)."""
     from app.onnx_seg import OnnxYoloSegmenter
 
     dmg_path = WEIGHTS["onnx"]["damage"]
@@ -182,8 +202,8 @@ def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str
 
     for p in warmup_imgs:
         img = _read_bgr(p)
-        dmg_seg.predict(img, conf=0.25)
-        parts_seg.predict(img, conf=0.25)
+        dmg_seg.predict(img, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET)
+        parts_seg.predict(img, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET)
 
     combined_ms: list[float] = []
     damage_ms: list[float] = []
@@ -192,9 +212,9 @@ def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str
     for p in bench_imgs:
         img = _read_bgr(p)
         t0 = time.perf_counter()
-        dmg_seg.predict(img, conf=0.25)
+        dmg_seg.predict(img, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET)
         t1 = time.perf_counter()
-        parts_seg.predict(img, conf=0.25)
+        parts_seg.predict(img, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET)
         t2 = time.perf_counter()
 
         damage_ms.append((t1 - t0) * 1000.0)
@@ -206,15 +226,11 @@ def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str
 
     return {
         "backend": "pure_onnx",
-        "threads": threads,
-        "includes_full_postprocessing": True,
+        "thread_config": f"ort.SessionOptions.intra_op_num_threads={threads}, inter_op=1",
+        "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET},
         "num_images": len(bench_imgs),
         "warmup": warmup,
-        "model_size_mb": {
-            "damage": dmg_mb,
-            "parts": parts_mb,
-            "combined": round(dmg_mb + parts_mb, 1),
-        },
+        "model_size_mb": {"damage": dmg_mb, "parts": parts_mb, "combined": round(dmg_mb + parts_mb, 1)},
         "latency_ms": {
             "combined_mean": round(float(np.mean(combined_ms)), 1),
             "combined_p50": round(float(np.percentile(combined_ms, 50)), 1),
@@ -226,143 +242,148 @@ def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str
     }
 
 
-def _compute_ap_101(recalls: np.ndarray, precisions: np.ndarray) -> float:
-    mrec = np.concatenate(([0.0], recalls, [1.0]))
-    mpre = np.concatenate(([1.0], precisions, [0.0]))
-    mpre = np.flip(np.maximum.accumulate(np.flip(mpre)))
-    x = np.linspace(0.0, 1.0, 101)
-    return float(np.trapezoid(np.interp(x, mrec, mpre), x))
+def eval_coco_worker(backend: str, threads: int) -> dict[str, Any]:
+    """Shared official pycocotools COCOeval(iouType='segm') for ALL 3 backends."""
+    from pycocotools import mask as mask_utils
+    from pycocotools.coco import COCO
+    from pycocotools.cocoeval import COCOeval
 
+    with contextlib.redirect_stdout(io.StringIO()):
+        coco_gt = COCO(str(COCO_TEST_JSON))
 
-def eval_pure_onnx_map_worker(threads: int) -> dict[str, float]:
-    """Independently compute Mask mAP50 and Mask mAP50-95 for OnnxYoloSegmenter on CarDD test."""
-    from app.onnx_seg import OnnxYoloSegmenter
+    cat_ids = sorted(coco_gt.getCatIds())  # [1, 2, 3, 4, 5, 6] matching YOLO class 0..5
+    img_ids = sorted(coco_gt.getImgIds())
 
-    seg = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, intra_op_threads=threads)
-    iou_thresholds = np.linspace(0.50, 0.95, 10)
-    num_classes = seg.num_classes
+    if backend == "pure_onnx":
+        from app.onnx_seg import OnnxYoloSegmenter
 
-    # Per-class lists of (conf, tp_array_len_10) and total GT count
-    stats_conf: list[list[float]] = [[] for _ in range(num_classes)]
-    stats_tp: list[list[np.ndarray]] = [[] for _ in range(num_classes)]
-    gt_counts = np.zeros(num_classes, dtype=np.int64)
+        seg_model: Any = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, intra_op_threads=threads)
+    else:
+        import torch
+        from ultralytics import YOLO
+        from app.vision import extract_binary_masks
 
-    for img_path in sorted(TEST_IMG_DIR.glob("*.jpg")):
-        img = _read_bgr(img_path)
+        torch.set_num_threads(threads)
+        seg_model = YOLO(str(WEIGHTS[backend]["damage"]), task="segment")
+        eval_device = "0" if (backend == "pytorch" and torch.cuda.is_available()) else "cpu"
+
+    coco_dets: list[dict[str, Any]] = []
+    for img_id in img_ids:
+        info = coco_gt.loadImgs([img_id])[0]
+        img = _read_bgr(TEST_IMG_DIR / info["file_name"])
         h, w = img.shape[:2]
 
-        # Load ground-truth polygon masks
-        lbl_path = TEST_LBL_DIR / f"{img_path.stem}.txt"
-        gt_by_cls: dict[int, list[np.ndarray]] = {}
-        if lbl_path.exists():
-            for line in lbl_path.read_text(encoding="utf-8").splitlines():
-                parts = line.strip().split()
-                if len(parts) < 7:
-                    continue
-                cid = int(parts[0])
-                coords = np.array([float(v) for v in parts[1:]], dtype=np.float32).reshape(-1, 2)
-                coords[:, 0] *= w
-                coords[:, 1] *= h
-                canvas = np.zeros((h, w), dtype=np.uint8)
-                cv2.fillPoly(canvas, [np.round(coords).astype(np.int32).reshape((-1, 1, 2))], 1)
-                gt_by_cls.setdefault(cid, []).append(canvas > 0)
-                gt_counts[cid] += 1
-
-        pred = seg.predict(img, conf=0.01, iou=0.70, max_det=100)
-        if len(pred.scores) == 0:
-            continue
-
-        order = np.argsort(-pred.scores)
-        for cid in range(num_classes):
-            cls_indices = [int(i) for i in order if int(pred.class_ids[i]) == cid]
-            if not cls_indices:
+        if backend == "pure_onnx":
+            pred = seg_model.predict(img, conf=EVAL_CONF, iou=EVAL_IOU, max_det=EVAL_MAX_DET)
+            cids = pred.class_ids.tolist()
+            scores = pred.scores.tolist()
+            masks = pred.masks
+        else:
+            res = seg_model.predict(
+                source=img,
+                imgsz=800,
+                conf=EVAL_CONF,
+                iou=EVAL_IOU,
+                max_det=EVAL_MAX_DET,
+                device=eval_device,
+                verbose=False,
+            )[0]
+            if res.boxes is None or len(res.boxes) == 0:
                 continue
-            gt_masks = gt_by_cls.get(cid, [])
-            matched = np.zeros((len(iou_thresholds), len(gt_masks)), dtype=bool)
+            masks = extract_binary_masks(res, (h, w))
+            cids = [int(c) for c in res.boxes.cls.tolist()]
+            scores = [float(s) for s in res.boxes.conf.tolist()]
 
-            for i in cls_indices:
-                p_mask = pred.masks[i]
-                p_score = float(pred.scores[i])
-                tp_row = np.zeros(len(iou_thresholds), dtype=np.float32)
+        for cid, score, mask in zip(cids, scores, masks):
+            if mask is None or not mask.any():
+                continue
+            rle = mask_utils.encode(np.asfortranarray(mask.astype(np.uint8)))
+            rle["counts"] = rle["counts"].decode("ascii")
+            coco_dets.append(
+                {
+                    "image_id": int(img_id),
+                    "category_id": int(cat_ids[int(cid)]),
+                    "segmentation": rle,
+                    "score": float(score),
+                }
+            )
 
-                if gt_masks and p_mask.any():
-                    ious = np.zeros(len(gt_masks), dtype=np.float32)
-                    for g_idx, g_mask in enumerate(gt_masks):
-                        inter = int(np.logical_and(p_mask, g_mask).sum())
-                        if inter > 0:
-                            union = int(np.logical_or(p_mask, g_mask).sum())
-                            ious[g_idx] = inter / float(union)
-                    for t_idx, thr in enumerate(iou_thresholds):
-                        best_g = -1
-                        best_iou = float(thr)
-                        for g_idx in range(len(gt_masks)):
-                            if not matched[t_idx, g_idx] and ious[g_idx] >= best_iou:
-                                best_iou = float(ious[g_idx])
-                                best_g = g_idx
-                        if best_g >= 0:
-                            matched[t_idx, best_g] = True
-                            tp_row[t_idx] = 1.0
-
-                stats_conf[cid].append(p_score)
-                stats_tp[cid].append(tp_row)
-
-    ap_matrix = np.zeros((num_classes, len(iou_thresholds)), dtype=np.float64)
-    for cid in range(num_classes):
-        n_gt = int(gt_counts[cid])
-        if n_gt == 0 or len(stats_conf[cid]) == 0:
-            continue
-        confs = np.array(stats_conf[cid], dtype=np.float32)
-        tps = np.stack(stats_tp[cid], axis=0)  # (M, 10)
-        order = np.argsort(-confs)
-        tps = tps[order]
-        for t_idx in range(len(iou_thresholds)):
-            tp_cum = np.cumsum(tps[:, t_idx])
-            fp_cum = np.cumsum(1.0 - tps[:, t_idx])
-            rec = tp_cum / float(n_gt)
-            prec = tp_cum / np.maximum(tp_cum + fp_cum, 1e-12)
-            ap_matrix[cid, t_idx] = _compute_ap_101(rec, prec)
+    with contextlib.redirect_stdout(io.StringIO()):
+        coco_dt = coco_gt.loadRes(coco_dets)
+        coco_eval = COCOeval(coco_gt, coco_dt, iouType="segm")
+        coco_eval.params.maxDets = [1, 10, EVAL_MAX_DET]
+        coco_eval.evaluate()
+        coco_eval.accumulate()
+        coco_eval.summarize()
 
     return {
-        "mask_map50": round(float(ap_matrix[:, 0].mean()), 4),
-        "mask_map50_95": round(float(ap_matrix.mean()), 4),
-        "independent_eval": True,
+        "evaluator": "pycocotools.COCOeval(iouType='segm')",
+        "eval_params": {"conf": EVAL_CONF, "iou": EVAL_IOU, "max_det": EVAL_MAX_DET},
+        "num_detections": len(coco_dets),
+        "mask_map50_95": round(float(coco_eval.stats[0]), 4),
+        "mask_map50": round(float(coco_eval.stats[1]), 4),
+        "mask_map75": round(float(coco_eval.stats[2]), 4),
     }
 
 
-def eval_ultralytics_map_worker(backend: str) -> dict[str, Any]:
+def verify_mask_parity_worker(threads: int, num_images: int = 15) -> dict[str, Any]:
+    """Verify preprocessing & mask-decoding equivalence between PyTorch and Pure ONNX."""
     import torch
     from ultralytics import YOLO
+    from app.onnx_seg import OnnxYoloSegmenter
+    from app.vision import extract_binary_masks
 
-    dmg_path = WEIGHTS[backend]["damage"]
-    model = YOLO(str(dmg_path), task="segment")
-    device = "cpu" if backend == "onnx" else ("0" if torch.cuda.is_available() else "cpu")
-    batch = 1 if backend == "onnx" else 16
-    val_res = model.val(
-        data=str(DATA_YAML),
-        split="test",
-        imgsz=800,
-        batch=batch,
-        device=device,
-        verbose=False,
-        plots=False,
-    )
+    torch.set_num_threads(threads)
+    pt_model = YOLO(str(WEIGHTS["pytorch"]["damage"]), task="segment")
+    onnx_seg = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, intra_op_threads=threads)
+
+    matched_ious: list[float] = []
+    pt_total = 0
+    onnx_total = 0
+
+    for p in sorted(TEST_IMG_DIR.glob("*.jpg"))[:num_images]:
+        img = _read_bgr(p)
+        h, w = img.shape[:2]
+
+        pt_res = pt_model.predict(
+            source=img, imgsz=800, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET, device="cpu", verbose=False
+        )[0]
+        onnx_pred = onnx_seg.predict(img, conf=BENCH_CONF, iou=BENCH_IOU, max_det=BENCH_MAX_DET)
+
+        pt_masks = extract_binary_masks(pt_res, (h, w)) if pt_res.boxes is not None else []
+        pt_cids = [int(c) for c in pt_res.boxes.cls.tolist()] if pt_res.boxes is not None else []
+        pt_total += len(pt_cids)
+        onnx_total += len(onnx_pred.class_ids)
+
+        for cid, pm in zip(pt_cids, pt_masks):
+            best = 0.0
+            for ocid, om in zip(onnx_pred.class_ids.tolist(), onnx_pred.masks):
+                if int(ocid) != cid:
+                    continue
+                inter = int(np.logical_and(pm, om).sum())
+                if inter > 0:
+                    union = int(np.logical_or(pm, om).sum())
+                    best = max(best, inter / float(union))
+            if best > 0.0:
+                matched_ious.append(best)
+
     return {
-        "mask_map50": round(float(val_res.seg.map50), 4),
-        "mask_map50_95": round(float(val_res.seg.map), 4),
-        "box_map50": round(float(val_res.box.map50), 4),
-        "box_map50_95": round(float(val_res.box.map), 4),
-        "independent_eval": True,
+        "sample_images": num_images,
+        "pytorch_detections": pt_total,
+        "pure_onnx_detections": onnx_total,
+        "matched_masks": len(matched_ious),
+        "mean_mask_iou": round(float(np.mean(matched_ious)), 4) if matched_ious else 0.0,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Fair E2E CPU Benchmark: PyTorch vs ONNX Runtime")
+    parser = argparse.ArgumentParser(description="Standardized E2E CPU & pycocotools Benchmark")
     parser.add_argument("--worker", choices=["pytorch", "onnx", "pure_onnx"], default=None)
-    parser.add_argument("--map-worker", choices=["pytorch", "onnx", "pure_onnx"], default=None)
+    parser.add_argument("--coco-worker", choices=["pytorch", "onnx", "pure_onnx"], default=None)
+    parser.add_argument("--parity-worker", action="store_true")
     parser.add_argument("--num-images", type=int, default=50)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--threads", type=int, default=16)
-    parser.add_argument("--reuse-ultralytics-map", action="store_true")
     args = parser.parse_args()
 
     if args.worker == "pure_onnx":
@@ -371,11 +392,11 @@ def main() -> None:
     if args.worker:
         print("__BENCH_JSON__:" + json.dumps(run_ultralytics_worker(args.worker, args.num_images, args.warmup, args.threads)))
         return
-    if args.map_worker == "pure_onnx":
-        print("__MAP_JSON__:" + json.dumps(eval_pure_onnx_map_worker(args.threads)))
+    if args.coco_worker:
+        print("__COCO_JSON__:" + json.dumps(eval_coco_worker(args.coco_worker, args.threads)))
         return
-    if args.map_worker:
-        print("__MAP_JSON__:" + json.dumps(eval_ultralytics_map_worker(args.map_worker)))
+    if args.parity_worker:
+        print("__PARITY_JSON__:" + json.dumps(verify_mask_parity_worker(args.threads)))
         return
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -383,13 +404,6 @@ def main() -> None:
 
     import onnxruntime as ort
     import torch
-
-    prev_map: dict[str, Any] = {}
-    if args.reuse_ultralytics_map and OUT_JSON.exists():
-        prev = json.loads(OUT_JSON.read_text(encoding="utf-8"))
-        for k in ("pytorch", "onnx"):
-            if k in prev.get("backends", {}) and "cardd_test_accuracy" in prev["backends"][k]:
-                prev_map[k] = prev["backends"][k]["cardd_test_accuracy"]
 
     env_info = {
         "cpu": get_cpu_name(),
@@ -399,16 +413,30 @@ def main() -> None:
         "torch": torch.__version__,
         "onnxruntime": ort.__version__,
         "input_sizes": {"damage": 800, "parts": 768},
+        "latency_params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET},
+        "coco_eval_params": {"conf": EVAL_CONF, "iou": EVAL_IOU, "max_det": EVAL_MAX_DET},
         "warmup_images": args.warmup,
         "benchmark_images": args.num_images,
-        "full_e2e_postprocessing": True,
+        "evaluator": "pycocotools.COCOeval(iouType='segm')",
     }
-    print(f"Environment: {env_info['cpu']} (pinned threads={args.threads})")
+    print(f"Environment: {env_info['cpu']} (threads={args.threads}, iou={BENCH_IOU}, max_det={BENCH_MAX_DET})")
 
-    results: dict[str, Any] = {"environment": env_info, "backends": {}}
+    # 1) Verify preprocessing & mask-decoding parity (PyTorch vs Pure ONNX)
+    p_proc = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--parity-worker", "--threads", str(args.threads)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parity_line = [ln for ln in p_proc.stdout.splitlines() if ln.startswith("__PARITY_JSON__:")][-1]
+    parity = json.loads(parity_line.split("__PARITY_JSON__:", 1)[1])
+    print(f"Mask Parity (PyTorch vs Pure ONNX, N={parity['sample_images']}): Mean Mask IoU = {parity['mean_mask_iou']}")
 
+    results: dict[str, Any] = {"environment": env_info, "mask_parity": parity, "backends": {}}
+
+    # 2) Run latency + Peak RAM + unified pycocotools COCOeval for ALL 3 backends
     for backend in ("pytorch", "onnx", "pure_onnx"):
-        print(f"\n>>> Benchmarking {backend.upper()} E2E on CPU ({args.num_images} images, threads={args.threads})...")
+        print(f"\n>>> Benchmarking {backend.upper()} E2E latency & RAM (N={args.num_images})...")
         proc = subprocess.run(
             [
                 sys.executable,
@@ -429,38 +457,34 @@ def main() -> None:
         bench_line = [ln for ln in proc.stdout.splitlines() if ln.startswith("__BENCH_JSON__:")][-1]
         data = json.loads(bench_line.split("__BENCH_JSON__:", 1)[1])
 
-        if backend in prev_map:
-            data["cardd_test_accuracy"] = prev_map[backend]
-        else:
-            print(f">>> Independently evaluating CarDD Test Mask mAP50-95 for {backend.upper()}...")
-            map_proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "--map-worker",
-                    backend,
-                    "--threads",
-                    str(args.threads),
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            map_line = [ln for ln in map_proc.stdout.splitlines() if ln.startswith("__MAP_JSON__:")][-1]
-            data["cardd_test_accuracy"] = json.loads(map_line.split("__MAP_JSON__:", 1)[1])
+        print(f">>> Running unified pycocotools COCOeval(segm) on 374 CarDD test images for {backend.upper()}...")
+        coco_proc = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--coco-worker",
+                backend,
+                "--threads",
+                str(args.threads),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        coco_line = [ln for ln in coco_proc.stdout.splitlines() if ln.startswith("__COCO_JSON__:")][-1]
+        data["coco_segm_eval"] = json.loads(coco_line.split("__COCO_JSON__:", 1)[1])
 
         results["backends"][backend] = data
         lat = data["latency_ms"]
-        acc = data["cardd_test_accuracy"]
+        acc = data["coco_segm_eval"]
         print(
             f"    {backend.upper()} -> Mean={lat['combined_mean']} ms | P95={lat['combined_p95']} ms | "
-            f"Peak RAM={data['peak_rss_mb']} MB | Size={data['model_size_mb']['combined']} MB | "
-            f"Mask mAP50={acc['mask_map50']} | Mask mAP50-95={acc['mask_map50_95']}"
+            f"Peak RAM={data['peak_rss_mb']} MB | COCO segm AP50={acc['mask_map50']} | AP50-95={acc['mask_map50_95']}"
         )
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     OUT_JSON.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\nSaved fair E2E benchmark JSON to: {OUT_JSON}")
+    print(f"\nSaved unified benchmark JSON to: {OUT_JSON}")
 
 
 if __name__ == "__main__":

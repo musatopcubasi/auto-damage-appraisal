@@ -125,7 +125,7 @@ class OnnxYoloSegmenter:
         self,
         img_bgr: np.ndarray,
         conf: float = 0.25,
-        iou: float = 0.45,
+        iou: float = 0.70,
         max_det: int = 100,
     ) -> SegPrediction:
         orig_h, orig_w = img_bgr.shape[:2]

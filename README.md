@@ -85,19 +85,20 @@ Evaluated on **374 unseen damaged vehicles** (`CarDD test` split) and **150 unse
 
 ### Production Cloud CPU Benchmark (`AWS EC2 m7i-flex.large` — Intel Xeon Sapphire Rapids)
 
-Models were trained on 2× T4 GPUs, while cloud production inference targets **GPU-less CPU instances** to minimize hosting cost. All 4 runtimes were benchmarked directly on **AWS EC2 `m7i-flex.large`** (**2 vCPU Intel Xeon Sapphire Rapids, 8 GiB RAM**, Ubuntu 24.04 LTS) in isolated child processes under **standardized, equalized conditions**:
-- **Latency & Peak RAM:** **3 interleaved rounds** (`N=30` CarDD `test` images per round, `3` warmup images), `conf=0.25`, `iou=0.70`, `max_det=100`, `retina_masks=True` (original-resolution masks across all backends), `imgsz=800` (damage) + `768` (car parts) — **full end-to-end segmentation**.
-- **Accuracy (Shared Official Evaluator):** All 4 runtimes evaluated with the **exact same `pycocotools.COCOeval(iouType="segm")`** against `CarDD_release/CarDD_COCO/annotations/instances_test2017.json` (all 374 test images, `conf=0.001`, `iou=0.70`, `max_det=100`, original-resolution RLE masks).
-- **Local vs. Cloud Execution:** Local runs automatically use `.pt` weights (`PyTorch` GPU/CPU) when present; containerized EC2 / GitHub deployments ship only `.onnx` weights and run **OpenVINO CPU** (with automatic `onnxruntime` fallback) at zero PyTorch overhead.
+Models were trained on 2× T4 GPUs, while cloud production inference targets **GPU-less CPU instances** to minimize hosting cost. Benchmarks were run directly on **AWS EC2 `m7i-flex.large`** (**2 vCPU Intel Xeon Sapphire Rapids, 8 GiB RAM**, Ubuntu 24.04 LTS) in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) (`--include-openvino`):
+- **Latency & Peak RAM:** `conf=0.25`, `iou=0.70`, `max_det=100`, `retina_masks=True` (original-resolution masks across all backends), `imgsz=800` (damage) + `768` (car parts), `3` warmup images — **full end-to-end segmentation**. Primary rows reflect **3 interleaved rounds × 30 images**; thread-sweep (`intra_op=1`, `N=15`) and precision-ablation (`OpenVINO FP32`, `N=30`) follow-ups are noted explicitly.
+- **Accuracy (Shared Official Evaluator):** Evaluated with the **exact same `pycocotools.COCOeval(iouType="segm")`** against `CarDD_release/CarDD_COCO/annotations/instances_test2017.json` (all 374 test images, `conf=0.001`, `iou=0.70`, `max_det=100`, original-resolution RLE masks).
+- **Local vs. Cloud Execution:** Local runs automatically use `.pt` weights (`PyTorch` GPU/CPU) when present; containerized EC2 / GitHub deployments ship only `.onnx` weights and run **OpenVINO CPU** (with automatic `onnxruntime` fallback on import or compilation failure) at zero PyTorch overhead.
 
-| Runtime Backend (`AWS EC2 m7i-flex.large`, 2 vCPU, Full E2E) | Mean Latency (`3 rounds`) | P95 Tail Latency | Peak RAM (RSS) | Model Size (Combined) | Official `pycocotools` `segm AP@50` / `AP@50:95` |
+| Runtime Backend (`AWS EC2 m7i-flex.large`, 2 vCPU, Full E2E) | Mean Latency | P95 Tail Latency | Peak RAM (RSS) | Model Size (Combined) | Official `pycocotools` `segm AP@50` / `AP@50:95` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`PyTorch CPU (.pt)`** (`threads=2`, Intel oneDNN) | `1,395.8 ± 8.1 ms` | `1,533.0 ± 5.8 ms` | `1,030.0 MB` | **74.3 MB** | `0.7695` / `0.5676` |
-| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper)* | `1,923.5 ± 3.9 ms` | `1,984.7 ± 10.0 ms` | `1,717.1 MB` | `130.1 MB` | `0.7718` / `0.5677` |
-| **`Pure ONNX Runtime (.onnx)`** (`intra_op=1`, `N=15`) | `1,972.7 ms` | `2,006.4 ms` | `1,301.1 MB` | `130.1 MB` | `0.7701` / `0.5652` |
-| **`OpenVINO CPU (AMX BF16)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), zero PyTorch)* | **`449.3 ± 1.3 ms`** | **`458.5 ± 1.6 ms`** | **`626.7 MB`** | `130.1 MB` | **`0.7703` / `0.5665`** |
+| **`PyTorch CPU (.pt)`** (`threads=2`, Intel oneDNN, `3×30`) | `1,395.8 ± 8.1 ms` | `1,533.0 ± 5.8 ms` | `1,030.0 MB` | **74.3 MB** | `0.7695` / `0.5676` |
+| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper, `3×30`)* | `1,923.5 ± 3.9 ms` | `1,984.7 ± 10.0 ms` | `1,717.1 MB` | `130.1 MB` | `0.7718` / `0.5677` |
+| **`Pure ONNX Runtime (.onnx)`** (`intra_op=1`, `N=15` sweep) | `1,972.7 ms` | `2,006.4 ms` | `1,301.1 MB` | `130.1 MB` | `0.7701` / `0.5652` |
+| **`OpenVINO CPU (Forced FP32)`** (`N=30`, `Mask IoU=1.0000` vs ORT) | `1,845.2 ms` | `1,892.7 ms` | — | `130.1 MB` | `0.7701` / `0.5652` *(FP32 exact)* |
+| **`OpenVINO CPU (Auto Precision)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), `3×30`)* | **`449.3 ± 1.3 ms`** | **`458.5 ± 1.6 ms`** | **`626.7 MB`** | `130.1 MB` | **`0.7703` / `0.5665`** |
 
-> **Key Takeaway:** Stage-level profiling showed **98.7%** of Pure ONNX Runtime latency sat inside `CPUExecutionProvider` (MLAS) rather than postprocessing (`33 ms` total), while PyTorch benefited from Intel oneDNN (`1,395.8 ms`). Compiling the exact same `.onnx` models with **OpenVINO CPU** on AWS EC2 `m7i-flex.large` unlocked Intel Xeon Sapphire Rapids hardware **AMX BF16** acceleration: **3.11× faster than PyTorch CPU** (`1,395.8 → 449.3 ms`), **4.28× faster than Ultralytics-ONNX**, **626.7 MB Peak RAM** (`-63.5%` vs. Ultralytics-ONNX, `-39.2%` vs. PyTorch), zero PyTorch in Docker, and official `pycocotools` `segm AP@50:95` parity (`0.5665` vs `0.5676`, Δ `-0.0011`).
+> **Key Takeaway (Runtime + Precision Ablation):** Stage-level profiling showed **98.7%** of Pure ONNX Runtime latency sat inside `CPUExecutionProvider` (MLAS) rather than postprocessing (`33 ms` total). Comparing `OpenVINO Forced FP32` (`1,845.2 ms`) against `OpenVINO Auto Precision` (`449.3 ± 1.3 ms`) proves the **4.1× speedup** on AWS EC2 `m7i-flex.large` comes from OpenVINO's automatic lower-precision execution on 4th Gen Intel Xeon Sapphire Rapids rather than runtime switching alone — achieving **3.11× faster latency than PyTorch CPU**, **626.7 MB Peak RAM** (`-63.5%` vs. Ultralytics-ONNX, `-39.2%` vs. PyTorch), zero PyTorch in Docker, and full official `pycocotools` `segm AP@50:95` parity (`0.5665` vs `0.5676`, Δ `-0.0011`).
 
 ---
 

@@ -138,6 +138,7 @@ class OnnxYoloSegmenter:
         imgsz: int | None = None,
         intra_op_threads: int | None = None,
         backend: str = "auto",
+        force_fp32: bool = False,
     ) -> None:
         self.weights_path = Path(weights_path)
         if not self.weights_path.exists():
@@ -146,44 +147,52 @@ class OnnxYoloSegmenter:
         env_backend = os.getenv("ONNX_BACKEND", "").strip().lower()
         chosen = env_backend if (backend == "auto" and env_backend in {"openvino", "onnxruntime"}) else backend
 
-        use_openvino = False
+        ov_initialized = False
         if chosen in {"auto", "openvino"}:
             try:
-                import openvino as ov  # noqa: F401
+                import openvino as ov
 
-                use_openvino = True
-            except ImportError:
+                core = ov.Core()
+                cfg: dict[Any, Any] = {
+                    ov.properties.hint.performance_mode(): ov.properties.hint.PerformanceMode.LATENCY
+                }
+                if force_fp32:
+                    cfg[ov.properties.hint.inference_precision()] = ov.Type.f32
+                if intra_op_threads is not None and int(intra_op_threads) > 0:
+                    cfg[ov.properties.inference_num_threads()] = int(intra_op_threads)
+
+                self._ov_compiled = core.compile_model(str(self.weights_path), "CPU", cfg)
+                self._ov_req = self._ov_compiled.create_infer_request()
+                self._ov_out0 = self._ov_compiled.output(0)
+                self._ov_out1 = self._ov_compiled.output(1)
+
+                in_shape = self._ov_compiled.input(0).shape
+                in_h = int(in_shape[2]) if len(in_shape) >= 4 else (imgsz or 640)
+                self.imgsz = int(imgsz or in_h)
+
+                out0_shape = self._ov_out0.shape
+                out1_shape = self._ov_out1.shape
+                self.num_mask_coeffs = int(out1_shape[1])
+                self.num_classes = int(out0_shape[1]) - 4 - self.num_mask_coeffs
+
+                # Prefer embedded model metadata if exposed via OpenVINO rt_info, else fallback
+                meta_names = ""
+                try:
+                    rt_info = self._ov_compiled.get_rt_info()
+                    if "framework" in rt_info and "names" in rt_info["framework"]:
+                        meta_names = str(rt_info["framework"]["names"])
+                except Exception:
+                    pass
+                self.names = _parse_names_metadata({"names": meta_names}, self.num_classes)
+                self.runtime_backend = "openvino"
+                self.intra_op_threads = int(intra_op_threads or 0)
+                ov_initialized = True
+            except Exception:
                 if chosen == "openvino":
                     raise
-                use_openvino = False
+                ov_initialized = False
 
-        if use_openvino:
-            import openvino as ov
-
-            self.runtime_backend = "openvino"
-            core = ov.Core()
-            cfg: dict[Any, Any] = {
-                ov.properties.hint.performance_mode(): ov.properties.hint.PerformanceMode.LATENCY
-            }
-            if intra_op_threads is not None and int(intra_op_threads) > 0:
-                cfg[ov.properties.inference_num_threads()] = int(intra_op_threads)
-
-            self._ov_compiled = core.compile_model(str(self.weights_path), "CPU", cfg)
-            self._ov_req = self._ov_compiled.create_infer_request()
-            self._ov_out0 = self._ov_compiled.output(0)
-            self._ov_out1 = self._ov_compiled.output(1)
-
-            in_shape = self._ov_compiled.input(0).shape
-            in_h = int(in_shape[2]) if len(in_shape) >= 4 else (imgsz or 640)
-            self.imgsz = int(imgsz or in_h)
-
-            out0_shape = self._ov_out0.shape
-            out1_shape = self._ov_out1.shape
-            self.num_mask_coeffs = int(out1_shape[1])
-            self.num_classes = int(out0_shape[1]) - 4 - self.num_mask_coeffs
-            self.names = _default_names_for_count(self.num_classes)
-            self.intra_op_threads = int(intra_op_threads or 0)
-        else:
+        if not ov_initialized:
             import onnxruntime as ort
 
             self.runtime_backend = "onnxruntime"

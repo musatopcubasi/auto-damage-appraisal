@@ -185,16 +185,26 @@ def run_ultralytics_worker(backend: str, num_images: int, warmup: int, threads: 
     }
 
 
-def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str, Any]:
-    """Full end-to-end production Pure ONNX Runtime benchmark (app.onnx_seg.OnnxYoloSegmenter)."""
+def run_pure_onnx_worker(backend_mode: str, num_images: int, warmup: int, threads: int) -> dict[str, Any]:
+    """Full end-to-end production benchmark (ONNX Runtime / OpenVINO FP32 / OpenVINO Auto)."""
     from app.onnx_seg import OnnxYoloSegmenter
 
     dmg_path = WEIGHTS["onnx"]["damage"]
     parts_path = WEIGHTS["onnx"]["parts"]
     assert dmg_path.exists() and parts_path.exists(), "Missing ONNX weights"
 
-    dmg_seg = OnnxYoloSegmenter(dmg_path, imgsz=800, intra_op_threads=threads)
-    parts_seg = OnnxYoloSegmenter(parts_path, imgsz=768, intra_op_threads=threads)
+    if backend_mode == "openvino_auto":
+        dmg_seg = OnnxYoloSegmenter(dmg_path, imgsz=800, backend="openvino", force_fp32=False)
+        parts_seg = OnnxYoloSegmenter(parts_path, imgsz=768, backend="openvino", force_fp32=False)
+        thr_cfg = "openvino LATENCY hint (auto precision)"
+    elif backend_mode == "openvino_fp32":
+        dmg_seg = OnnxYoloSegmenter(dmg_path, imgsz=800, backend="openvino", force_fp32=True)
+        parts_seg = OnnxYoloSegmenter(parts_path, imgsz=768, backend="openvino", force_fp32=True)
+        thr_cfg = "openvino LATENCY hint (forced FP32)"
+    else:
+        dmg_seg = OnnxYoloSegmenter(dmg_path, imgsz=800, intra_op_threads=threads, backend="onnxruntime")
+        parts_seg = OnnxYoloSegmenter(parts_path, imgsz=768, intra_op_threads=threads, backend="onnxruntime")
+        thr_cfg = f"ort.SessionOptions.intra_op_num_threads={threads}, inter_op=1"
 
     all_imgs = sorted(TEST_IMG_DIR.glob("*.jpg"))
     warmup_imgs = all_imgs[:warmup]
@@ -225,8 +235,8 @@ def run_pure_onnx_worker(num_images: int, warmup: int, threads: int) -> dict[str
     parts_mb = round(parts_path.stat().st_size / (1024 * 1024), 1)
 
     return {
-        "backend": "pure_onnx",
-        "thread_config": f"ort.SessionOptions.intra_op_num_threads={threads}, inter_op=1",
+        "backend": backend_mode,
+        "thread_config": thr_cfg,
         "params": {"conf": BENCH_CONF, "iou": BENCH_IOU, "max_det": BENCH_MAX_DET, "retina_masks": True},
         "num_images": len(bench_imgs),
         "warmup": warmup,
@@ -254,10 +264,15 @@ def eval_coco_worker(backend: str, threads: int) -> dict[str, Any]:
     cat_ids = sorted(coco_gt.getCatIds())  # [1, 2, 3, 4, 5, 6] matching YOLO class 0..5
     img_ids = sorted(coco_gt.getImgIds())
 
-    if backend == "pure_onnx":
+    if backend in {"pure_onnx", "openvino_fp32", "openvino_auto"}:
         from app.onnx_seg import OnnxYoloSegmenter
 
-        seg_model: Any = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, intra_op_threads=threads)
+        if backend == "openvino_auto":
+            seg_model: Any = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, backend="openvino", force_fp32=False)
+        elif backend == "openvino_fp32":
+            seg_model = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, backend="openvino", force_fp32=True)
+        else:
+            seg_model = OnnxYoloSegmenter(WEIGHTS["onnx"]["damage"], imgsz=800, intra_op_threads=threads, backend="onnxruntime")
     else:
         import torch
         from ultralytics import YOLO
@@ -273,7 +288,7 @@ def eval_coco_worker(backend: str, threads: int) -> dict[str, Any]:
         img = _read_bgr(TEST_IMG_DIR / info["file_name"])
         h, w = img.shape[:2]
 
-        if backend == "pure_onnx":
+        if backend in {"pure_onnx", "openvino_fp32", "openvino_auto"}:
             pred = seg_model.predict(img, conf=EVAL_CONF, iou=EVAL_IOU, max_det=EVAL_MAX_DET)
             cids = pred.class_ids.tolist()
             scores = pred.scores.tolist()
@@ -378,18 +393,19 @@ def verify_mask_parity_worker(threads: int, num_images: int = 15) -> dict[str, A
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Standardized E2E CPU & pycocotools Benchmark")
-    parser.add_argument("--worker", choices=["pytorch", "onnx", "pure_onnx"], default=None)
-    parser.add_argument("--coco-worker", choices=["pytorch", "onnx", "pure_onnx"], default=None)
+    parser.add_argument("--worker", choices=["pytorch", "onnx", "pure_onnx", "openvino_fp32", "openvino_auto"], default=None)
+    parser.add_argument("--coco-worker", choices=["pytorch", "onnx", "pure_onnx", "openvino_fp32", "openvino_auto"], default=None)
     parser.add_argument("--parity-worker", action="store_true")
-    parser.add_argument("--num-images", type=int, default=50)
+    parser.add_argument("--include-openvino", action="store_true", help="Include OpenVINO FP32 & Auto backends in main loop")
+    parser.add_argument("--num-images", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--threads", type=int, default=16)
+    parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--rounds", type=int, default=3, help="Interleaved latency rounds to eliminate thermal bias")
     parser.add_argument("--skip-coco", action="store_true", help="Reuse deterministic pycocotools scores from previous JSON")
     args = parser.parse_args()
 
-    if args.worker == "pure_onnx":
-        print("__BENCH_JSON__:" + json.dumps(run_pure_onnx_worker(args.num_images, args.warmup, args.threads)))
+    if args.worker in {"pure_onnx", "openvino_fp32", "openvino_auto"}:
+        print("__BENCH_JSON__:" + json.dumps(run_pure_onnx_worker(args.worker, args.num_images, args.warmup, args.threads)))
         return
     if args.worker:
         print("__BENCH_JSON__:" + json.dumps(run_ultralytics_worker(args.worker, args.num_images, args.warmup, args.threads)))
@@ -441,12 +457,15 @@ def main() -> None:
         parity = json.loads(parity_line.split("__PARITY_JSON__:", 1)[1])
     print(f"Mask Parity (PyTorch vs Pure ONNX, N={parity['sample_images']}): Mean Mask IoU = {parity['mean_mask_iou']}")
 
-    # Interleaved Latin-square order across rounds to cancel thermal/turbo drift
+    # Interleaved rotation across rounds to cancel thermal/turbo drift
     base_order = ["pytorch", "onnx", "pure_onnx"]
+    if args.include_openvino:
+        base_order.extend(["openvino_fp32", "openvino_auto"])
     round_runs: dict[str, list[dict[str, Any]]] = {b: [] for b in base_order}
 
     for r_idx in range(args.rounds):
-        order = base_order[r_idx % 3 :] + base_order[: r_idx % 3]
+        shift = r_idx % len(base_order)
+        order = base_order[shift:] + base_order[:shift]
         print(f"\n=== Round {r_idx + 1}/{args.rounds} order: {' -> '.join(order)} ===")
         for backend in order:
             proc = subprocess.run(

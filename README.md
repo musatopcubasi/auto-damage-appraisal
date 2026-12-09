@@ -83,11 +83,17 @@ Evaluated on **374 unseen damaged vehicles** (`CarDD test` split) and **150 unse
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Mask mAP50** | 0.993 | 0.972 | 0.910 | 0.620 | 0.601 | 0.572 | **0.778** |
 
-### Production ONNX CPU Inference Latency
+### Production CPU Inference Benchmark (`PyTorch` vs `ONNX Runtime`)
 
-| Pipeline Stage | Model Artifact | Input Size | Warm CPU Latency |
-| :--- | :--- | :---: | :---: |
-| Damage + Car-Parts Combined | `damageyolo26.onnx` (90.1 MB) + `parts_segmentation.onnx` (40.0 MB) | 800px / 768px | **720.7 ms / image** |
+Benchmarked in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) on **AMD Ryzen 9 8940HX** (`16` threads, `3` warmup images, `N=50` independent CarDD `test` images, dual-model combined `800px` damage + `768px` car parts):
+
+| Runtime Backend | Mean Latency (ms) | P95 Latency (ms) | Peak RAM (RSS) | Model Size (Combined) | CarDD Test `Mask mAP50-95` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`PyTorch (.pt)`** (`torch 2.15`, 16 threads) | 774.4 ms | 858.7 ms | 1,274.7 MB | **74.3 MB** | 0.5764 |
+| **`Ultralytics + ONNX (.onnx)`** *(default wrapper)* | 960.9 ms | 986.1 ms | 1,878.7 MB | 130.1 MB | **0.5785** |
+| **`Pure ONNX Runtime (.onnx)`** *(No PyTorch, `intra_op=16`)* | **503.5 ms** | **556.6 ms** | **1,228.7 MB** | 130.1 MB | **0.5785** |
+
+> **Key Takeaway:** Wrapping ONNX inside `ultralytics.YOLO` introduced dual-runtime memory bloat (`1,878.7 MB` Peak RAM) and thread contention (`960.9 ms`). Running **`Pure ONNX Runtime`** directly without PyTorch at matched thread count (`intra_op_num_threads=16`) achieved a **1.54× speedup over PyTorch** (`774.4 ms → 503.5 ms`), cut P95 tail latency by **35.2%** (`858.7 ms → 556.6 ms`), saved **650 MB RAM** vs. Ultralytics-ONNX, and maintained full `Mask mAP50-95` parity (`0.5764 → 0.5785`).
 
 ---
 

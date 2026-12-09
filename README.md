@@ -85,19 +85,19 @@ Evaluated on **374 unseen damaged vehicles** (`CarDD test` split) and **150 unse
 
 ### Production End-to-End CPU Inference Benchmark (`PyTorch` vs `ONNX Runtime`)
 
-Benchmarked in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) on **AMD Ryzen 9 8940HX** under **standardized, equalized conditions**:
-- **Latency & Peak RAM:** `conf=0.25`, `iou=0.70`, `max_det=100`, `imgsz=800` (damage) + `768` (car parts), `3` warmup images, `N=50` CarDD `test` images — **full end-to-end segmentation** (letterbox preprocessing, forward pass, class-aware NMS, mask prototype decoding, original-resolution resize).
+Benchmarked in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) on **AMD Ryzen 9 8940HX** (High Performance power mode) under **standardized, equalized conditions**:
+- **Latency & Peak RAM:** **3 interleaved rounds** (`A→B→C`, `B→C→A`, `C→A→B` to eliminate thermal/turbo bias), `N=50` CarDD `test` images per round (`150` timed dual-model inferences per backend), `3` warmup images, `conf=0.25`, `iou=0.70`, `max_det=100`, `imgsz=800` (damage) + `768` (car parts) — **full end-to-end segmentation** (letterbox preprocessing, forward pass, class-aware NMS, mask prototype decoding, original-resolution resize).
 - **Accuracy (Shared Official Evaluator):** All 3 backends evaluated with the **exact same `pycocotools.COCOeval(iouType="segm")`** against `CarDD_release/CarDD_COCO/annotations/instances_test2017.json` (all 374 test images, `conf=0.001`, `iou=0.70`, `max_det=100`, original-resolution RLE masks).
 - **Preprocessing & Mask Parity:** Direct pixel-level comparison between `PyTorch` and `Pure ONNX` across 15 test images confirmed **Mean Matched Mask IoU = `0.9594`**.
 - **Thread Configuration:** `PyTorch` (`torch.set_num_threads(16)`), `Pure ONNX` (`intra_op_num_threads=16, inter_op=1`), `Ultralytics + ONNX` (`torch.set_num_threads(16)`; internal ORT session uses Ultralytics default threading).
 
-| Runtime Backend (Full E2E w/ Mask Postprocessing) | Mean Latency (ms) | P95 Tail Latency (ms) | Peak RAM (RSS) | Model Size (Combined) | Official `pycocotools` `segm AP@50` / `AP@50:95` |
+| Runtime Backend (Full E2E w/ Mask Postprocessing) | Mean Latency (`3 rounds`) | P95 Tail Latency (`3 rounds`) | Peak RAM (RSS) | Model Size (Combined) | Official `pycocotools` `segm AP@50` / `AP@50:95` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`PyTorch (.pt)`** (`torch 2.15`, `16` threads) | 735.1 ms | 837.4 ms | 1,285.1 MB | **74.3 MB** | `0.7695` / `0.5676` |
-| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper)* | 580.6 ms | 622.0 ms | 1,883.0 MB | 130.1 MB | `0.7718` / `0.5677` |
-| **`Pure ONNX Runtime (.onnx)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), zero PyTorch)* | **555.6 ms** | **587.5 ms** | **1,236.0 MB** | 130.1 MB | **`0.7701` / `0.5652`** |
+| **`PyTorch (.pt)`** (`torch 2.15`, `16` threads) | `408.7 ± 1.0 ms` | `455.0 ± 2.5 ms` | `1,292.9 MB` | **74.3 MB** | `0.7695` / `0.5676` |
+| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper)* | `531.2 ± 1.1 ms` | `546.2 ± 2.5 ms` | `1,884.7 MB` | `130.1 MB` | `0.7718` / `0.5677` |
+| **`Pure ONNX Runtime (.onnx)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), zero PyTorch)* | **`342.9 ± 0.8 ms`** | **`360.4 ± 3.4 ms`** | **`1,236.2 MB`** | `130.1 MB` | **`0.7701` / `0.5652`** |
 
-> **Key Takeaway:** Under identical inference parameters and a single shared `pycocotools` evaluator, replacing the Ultralytics wrapper in production (`app/vision.py` → `app/onnx_seg.py`) with **Pure ONNX Runtime** achieved **1.32× faster mean CPU latency** (`735.1 ms → 555.6 ms`) and **29.8% lower P95 tail latency** (`837.4 ms → 587.5 ms`) than PyTorch, eliminated **647 MB Peak RAM** (`-34.4%`) vs. Ultralytics-ONNX, removed PyTorch/Ultralytics completely from `requirements-prod.txt`, and preserved official COCO `segm AP@50:95` parity (`0.5652` vs `0.5676`, Δ `-0.0024`).
+> **Key Takeaway:** Across 3 interleaved rounds (`≤ ±1.1 ms` variance) under identical parameters and a single shared `pycocotools` evaluator, replacing the Ultralytics wrapper in production (`app/vision.py` → `app/onnx_seg.py`) with **Pure ONNX Runtime** achieved **1.19× faster mean CPU latency** (`408.7 → 342.9 ms`) and **20.8% lower P95 tail latency** (`455.0 → 360.4 ms`) than PyTorch, **1.55× speedup and 648.5 MB lower Peak RAM** (`-34.4%`) vs. Ultralytics-ONNX, eliminated PyTorch/Ultralytics completely from `requirements-prod.txt`, and preserved official COCO `segm AP@50:95` parity (`0.5652` vs `0.5676`, Δ `-0.0024`).
 
 ---
 

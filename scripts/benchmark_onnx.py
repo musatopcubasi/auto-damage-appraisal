@@ -384,6 +384,8 @@ def main() -> None:
     parser.add_argument("--num-images", type=int, default=50)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--threads", type=int, default=16)
+    parser.add_argument("--rounds", type=int, default=3, help="Interleaved latency rounds to eliminate thermal bias")
+    parser.add_argument("--skip-coco", action="store_true", help="Reuse deterministic pycocotools scores from previous JSON")
     args = parser.parse_args()
 
     if args.worker == "pure_onnx":
@@ -405,6 +407,10 @@ def main() -> None:
     import onnxruntime as ort
     import torch
 
+    prev_data: dict[str, Any] = {}
+    if args.skip_coco and OUT_JSON.exists():
+        prev_data = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+
     env_info = {
         "cpu": get_cpu_name(),
         "logical_cores": os.cpu_count(),
@@ -417,69 +423,111 @@ def main() -> None:
         "coco_eval_params": {"conf": EVAL_CONF, "iou": EVAL_IOU, "max_det": EVAL_MAX_DET},
         "warmup_images": args.warmup,
         "benchmark_images": args.num_images,
+        "interleaved_rounds": args.rounds,
         "evaluator": "pycocotools.COCOeval(iouType='segm')",
     }
-    print(f"Environment: {env_info['cpu']} (threads={args.threads}, iou={BENCH_IOU}, max_det={BENCH_MAX_DET})")
+    print(f"Environment: {env_info['cpu']} (threads={args.threads}, rounds={args.rounds}, iou={BENCH_IOU})")
 
-    # 1) Verify preprocessing & mask-decoding parity (PyTorch vs Pure ONNX)
-    p_proc = subprocess.run(
-        [sys.executable, str(Path(__file__).resolve()), "--parity-worker", "--threads", str(args.threads)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    parity_line = [ln for ln in p_proc.stdout.splitlines() if ln.startswith("__PARITY_JSON__:")][-1]
-    parity = json.loads(parity_line.split("__PARITY_JSON__:", 1)[1])
+    if args.skip_coco and "mask_parity" in prev_data:
+        parity = prev_data["mask_parity"]
+    else:
+        p_proc = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--parity-worker", "--threads", str(args.threads)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        parity_line = [ln for ln in p_proc.stdout.splitlines() if ln.startswith("__PARITY_JSON__:")][-1]
+        parity = json.loads(parity_line.split("__PARITY_JSON__:", 1)[1])
     print(f"Mask Parity (PyTorch vs Pure ONNX, N={parity['sample_images']}): Mean Mask IoU = {parity['mean_mask_iou']}")
+
+    # Interleaved Latin-square order across rounds to cancel thermal/turbo drift
+    base_order = ["pytorch", "onnx", "pure_onnx"]
+    round_runs: dict[str, list[dict[str, Any]]] = {b: [] for b in base_order}
+
+    for r_idx in range(args.rounds):
+        order = base_order[r_idx % 3 :] + base_order[: r_idx % 3]
+        print(f"\n=== Round {r_idx + 1}/{args.rounds} order: {' -> '.join(order)} ===")
+        for backend in order:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--worker",
+                    backend,
+                    "--num-images",
+                    str(args.num_images),
+                    "--warmup",
+                    str(args.warmup),
+                    "--threads",
+                    str(args.threads),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            bench_line = [ln for ln in proc.stdout.splitlines() if ln.startswith("__BENCH_JSON__:")][-1]
+            data = json.loads(bench_line.split("__BENCH_JSON__:", 1)[1])
+            round_runs[backend].append(data)
+            print(
+                f"  [{backend:<9}] Mean={data['latency_ms']['combined_mean']:6.1f} ms | "
+                f"P95={data['latency_ms']['combined_p95']:6.1f} ms | Peak RAM={data['peak_rss_mb']:6.1f} MB"
+            )
 
     results: dict[str, Any] = {"environment": env_info, "mask_parity": parity, "backends": {}}
 
-    # 2) Run latency + Peak RAM + unified pycocotools COCOeval for ALL 3 backends
-    for backend in ("pytorch", "onnx", "pure_onnx"):
-        print(f"\n>>> Benchmarking {backend.upper()} E2E latency & RAM (N={args.num_images})...")
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(Path(__file__).resolve()),
-                "--worker",
-                backend,
-                "--num-images",
-                str(args.num_images),
-                "--warmup",
-                str(args.warmup),
-                "--threads",
-                str(args.threads),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        bench_line = [ln for ln in proc.stdout.splitlines() if ln.startswith("__BENCH_JSON__:")][-1]
-        data = json.loads(bench_line.split("__BENCH_JSON__:", 1)[1])
+    for backend in base_order:
+        runs = round_runs[backend]
+        means = [x["latency_ms"]["combined_mean"] for x in runs]
+        p50s = [x["latency_ms"]["combined_p50"] for x in runs]
+        p95s = [x["latency_ms"]["combined_p95"] for x in runs]
+        rams = [x["peak_rss_mb"] for x in runs]
 
-        print(f">>> Running unified pycocotools COCOeval(segm) on 374 CarDD test images for {backend.upper()}...")
-        coco_proc = subprocess.run(
-            [
-                sys.executable,
-                str(Path(__file__).resolve()),
-                "--coco-worker",
-                backend,
-                "--threads",
-                str(args.threads),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        coco_line = [ln for ln in coco_proc.stdout.splitlines() if ln.startswith("__COCO_JSON__:")][-1]
-        data["coco_segm_eval"] = json.loads(coco_line.split("__COCO_JSON__:", 1)[1])
+        agg: dict[str, Any] = {
+            "backend": backend,
+            "thread_config": runs[0]["thread_config"],
+            "params": runs[0]["params"],
+            "rounds": args.rounds,
+            "model_size_mb": runs[0]["model_size_mb"],
+            "latency_ms": {
+                "combined_mean": round(float(np.mean(means)), 1),
+                "combined_mean_std": round(float(np.std(means)), 1),
+                "combined_p50": round(float(np.mean(p50s)), 1),
+                "combined_p95": round(float(np.mean(p95s)), 1),
+                "combined_p95_std": round(float(np.std(p95s)), 1),
+                "per_round_mean": means,
+                "per_round_p95": p95s,
+            },
+            "peak_rss_mb": round(float(np.mean(rams)), 1),
+        }
 
-        results["backends"][backend] = data
-        lat = data["latency_ms"]
-        acc = data["coco_segm_eval"]
+        if args.skip_coco and backend in prev_data.get("backends", {}) and "coco_segm_eval" in prev_data["backends"][backend]:
+            agg["coco_segm_eval"] = prev_data["backends"][backend]["coco_segm_eval"]
+        else:
+            print(f"\n>>> Running unified pycocotools COCOeval(segm) on 374 CarDD test images for {backend.upper()}...")
+            coco_proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--coco-worker",
+                    backend,
+                    "--threads",
+                    str(args.threads),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            coco_line = [ln for ln in coco_proc.stdout.splitlines() if ln.startswith("__COCO_JSON__:")][-1]
+            agg["coco_segm_eval"] = json.loads(coco_line.split("__COCO_JSON__:", 1)[1])
+
+        results["backends"][backend] = agg
+        lat = agg["latency_ms"]
+        acc = agg["coco_segm_eval"]
         print(
-            f"    {backend.upper()} -> Mean={lat['combined_mean']} ms | P95={lat['combined_p95']} ms | "
-            f"Peak RAM={data['peak_rss_mb']} MB | COCO segm AP50={acc['mask_map50']} | AP50-95={acc['mask_map50_95']}"
+            f"\nSUMMARY {backend.upper():<9} -> Mean={lat['combined_mean']} ± {lat['combined_mean_std']} ms | "
+            f"P95={lat['combined_p95']} ± {lat['combined_p95_std']} ms | Peak RAM={agg['peak_rss_mb']} MB | "
+            f"COCO AP50={acc['mask_map50']} | AP50-95={acc['mask_map50_95']}"
         )
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)

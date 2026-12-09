@@ -83,21 +83,21 @@ Evaluated on **374 unseen damaged vehicles** (`CarDD test` split) and **150 unse
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Mask mAP50** | 0.993 | 0.972 | 0.910 | 0.620 | 0.601 | 0.572 | **0.778** |
 
-### Production End-to-End CPU Inference Benchmark (`PyTorch` vs `ONNX Runtime`)
+### Production Cloud CPU Benchmark (`AWS EC2 m7i-flex.large` — Intel Xeon Sapphire Rapids)
 
-Models were trained on 2× T4 GPUs, while production inference targets **GPU-less CPU cloud instances** (e.g., AWS EC2 `t3.small` / `t3.medium`) to minimize hosting cost. Benchmarked in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) on **AMD Ryzen 9 8940HX** (High Performance mode) under **standardized, equalized conditions**:
-- **Latency & Peak RAM:** **3 interleaved rounds** (`A→B→C`, `B→C→A`, `C→A→B`), `N=50` CarDD `test` images per round (`150` timed dual-model inferences per backend), `3` warmup images, `conf=0.25`, `iou=0.70`, `max_det=100`, `retina_masks=True` (original-resolution masks across all 3 backends), `imgsz=800` (damage) + `768` (car parts) — **full end-to-end segmentation**.
-- **Accuracy (Shared Official Evaluator):** All 3 backends evaluated with the **exact same `pycocotools.COCOeval(iouType="segm")`** against `CarDD_release/CarDD_COCO/annotations/instances_test2017.json` (all 374 test images, `conf=0.001`, `iou=0.70`, `max_det=100`, original-resolution RLE masks).
-- **Preprocessing & Mask Parity:** Direct pixel-level comparison between `PyTorch` and `Pure ONNX` across 15 test images confirmed **Mean Matched Mask IoU = `0.9594`**.
-- **Thread Configuration:** `PyTorch` (`torch.set_num_threads(16)`), `Pure ONNX` (`intra_op_num_threads=16, inter_op=1`), `Ultralytics + ONNX` (`torch.set_num_threads(16)`; internal ORT session uses Ultralytics default threading).
+Models were trained on 2× T4 GPUs, while cloud production inference targets **GPU-less CPU instances** to minimize hosting cost. All 4 runtimes were benchmarked directly on **AWS EC2 `m7i-flex.large`** (**2 vCPU Intel Xeon Sapphire Rapids, 8 GiB RAM**, Ubuntu 24.04 LTS) in isolated child processes under **standardized, equalized conditions**:
+- **Latency & Peak RAM:** **3 interleaved rounds** (`N=30` CarDD `test` images per round, `3` warmup images), `conf=0.25`, `iou=0.70`, `max_det=100`, `retina_masks=True` (original-resolution masks across all backends), `imgsz=800` (damage) + `768` (car parts) — **full end-to-end segmentation**.
+- **Accuracy (Shared Official Evaluator):** All 4 runtimes evaluated with the **exact same `pycocotools.COCOeval(iouType="segm")`** against `CarDD_release/CarDD_COCO/annotations/instances_test2017.json` (all 374 test images, `conf=0.001`, `iou=0.70`, `max_det=100`, original-resolution RLE masks).
+- **Local vs. Cloud Execution:** Local runs automatically use `.pt` weights (`PyTorch` GPU/CPU) when present; containerized EC2 / GitHub deployments ship only `.onnx` weights and run **OpenVINO CPU** (with automatic `onnxruntime` fallback) at zero PyTorch overhead.
 
-| Runtime Backend (Full E2E, `retina_masks=True`) | Mean Latency (`3 rounds`) | P95 Tail Latency (`3 rounds`) | Peak RAM (RSS) | Model Size (Combined) | Official `pycocotools` `segm AP@50` / `AP@50:95` |
+| Runtime Backend (`AWS EC2 m7i-flex.large`, 2 vCPU, Full E2E) | Mean Latency (`3 rounds`) | P95 Tail Latency | Peak RAM (RSS) | Model Size (Combined) | Official `pycocotools` `segm AP@50` / `AP@50:95` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`PyTorch (.pt)`** (`torch 2.15`, `16` threads) | **`238.9 ± 0.4 ms`** | **`268.4 ± 1.3 ms`** | `1,300.1 MB` | **74.3 MB** | `0.7695` / `0.5676` |
-| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper)* | `348.5 ± 1.5 ms` | `368.4 ± 0.5 ms` | `1,908.7 MB` | `130.1 MB` | `0.7718` / `0.5677` |
-| **`Pure ONNX Runtime (.onnx)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), zero PyTorch)* | `323.3 ± 0.2 ms` | `347.1 ± 1.5 ms` | **`1,236.4 MB`** | `130.1 MB` | **`0.7701` / `0.5652`** |
+| **`PyTorch CPU (.pt)`** (`threads=2`, Intel oneDNN) | `1,395.8 ± 8.1 ms` | `1,533.0 ± 5.8 ms` | `1,030.0 MB` | **74.3 MB** | `0.7695` / `0.5676` |
+| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper)* | `1,923.5 ± 3.9 ms` | `1,984.7 ± 10.0 ms` | `1,717.1 MB` | `130.1 MB` | `0.7718` / `0.5677` |
+| **`Pure ONNX Runtime (.onnx)`** (`intra_op=1`, `N=15`) | `1,972.7 ms` | `2,006.4 ms` | `1,301.1 MB` | `130.1 MB` | `0.7701` / `0.5652` |
+| **`OpenVINO CPU (AMX BF16)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), zero PyTorch)* | **`449.3 ± 1.3 ms`** | **`458.5 ± 1.6 ms`** | **`626.7 MB`** | `130.1 MB` | **`0.7703` / `0.5665`** |
 
-> **Key Takeaway (Honest Engineering Trade-off):** Under strictly equalized conditions (`retina_masks=True`, `≤ ±1.5 ms` variance across 3 interleaved rounds), modern **PyTorch 2.15 (oneDNN)** achieved the fastest raw CPU latency on 16-core AVX-512 (`238.9 ms` vs `323.3 ms`). However, **Pure ONNX Runtime (`app/onnx_seg.py`)** was selected for containerized deployment because it outperforms the legacy `Ultralytics + ONNX` wrapper on both speed (`348.5 → 323.3 ms`) and memory (**`-672.3 MB` Peak RAM**, `1,908.7 → 1,236.4 MB`), achieves the lowest Peak RAM (`1,236.4 MB`), removes the ~1.5 GB `torch`/`ultralytics` dependency from `requirements-prod.txt` & Docker, and maintains official `pycocotools` `segm AP@50:95` parity (`0.5652` vs `0.5676`, Δ `-0.0024`).
+> **Key Takeaway:** Stage-level profiling showed **98.7%** of Pure ONNX Runtime latency sat inside `CPUExecutionProvider` (MLAS) rather than postprocessing (`33 ms` total), while PyTorch benefited from Intel oneDNN (`1,395.8 ms`). Compiling the exact same `.onnx` models with **OpenVINO CPU** on AWS EC2 `m7i-flex.large` unlocked Intel Xeon Sapphire Rapids hardware **AMX BF16** acceleration: **3.11× faster than PyTorch CPU** (`1,395.8 → 449.3 ms`), **4.28× faster than Ultralytics-ONNX**, **626.7 MB Peak RAM** (`-63.5%` vs. Ultralytics-ONNX, `-39.2%` vs. PyTorch), zero PyTorch in Docker, and official `pycocotools` `segm AP@50:95` parity (`0.5665` vs `0.5676`, Δ `-0.0011`).
 
 ---
 
@@ -152,7 +152,7 @@ pytest -v
 .
 ├── app/
 │   ├── main.py              # Hardened FastAPI server, rate-limiting & queue control
-│   ├── onnx_seg.py          # Production pure ONNX Runtime YOLO-seg engine (zero PyTorch)
+│   ├── onnx_seg.py          # Production OpenVINO / ONNX Runtime YOLO-seg engine (zero PyTorch)
 │   ├── vision.py            # Dual-model mask intersection & multi-angle deduplication
 │   ├── rag.py               # Hybrid RAG engine (chunking, embeddings cache, debug CLI)
 │   └── static/index.html    # Minimalist shadcn/ui bilingual (TR/EN) web frontend

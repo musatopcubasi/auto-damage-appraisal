@@ -1,8 +1,11 @@
-"""Pure ONNX Runtime YOLO-Seg inference engine (zero PyTorch / Ultralytics dependency).
+"""Pure OpenVINO / ONNX Runtime YOLO-Seg inference engine (zero PyTorch / Ultralytics dependency).
+
+Automatically uses OpenVINO CPU (leveraging Intel Xeon AMX BF16 on AWS EC2 m7i-flex.large)
+when `openvino` is installed, with seamless fallback to ONNX Runtime CPUExecutionProvider.
 
 Implements full end-to-end segmentation:
   1. Aspect-preserving letterbox preprocessing (BGR -> RGB NCHW float32)
-  2. ONNX Runtime CPUExecutionProvider forward pass
+  2. OpenVINO CPU or ONNX Runtime forward pass directly from `.onnx` weights
   3. Confidence thresholding & OpenCV C++ class-aware NMS
   4. Prototype mask decoding (coeffs @ protos -> sigmoid -> unpad -> resize -> bbox crop)
   5. Lightweight OpenCV mask + label visualization
@@ -18,7 +21,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 
 # Distinct BGR palette for damage/part overlay visualization
@@ -31,6 +33,52 @@ _PALETTE_BGR: list[tuple[int, int, int]] = [
     (203, 56, 255),   # magenta
 ]
 
+# Built-in class name fallbacks (matches damageyolo26.onnx [6] and parts_segmentation.onnx [33])
+_DEFAULT_DAMAGE_NAMES: dict[int, str] = {
+    0: "dent",
+    1: "scratch",
+    2: "crack",
+    3: "glass shatter",
+    4: "lamp broken",
+    5: "tire flat",
+}
+
+_DEFAULT_PARTS_NAMES: dict[int, str] = {
+    0: "back-bumper",
+    1: "back-windshield",
+    2: "front-bumper",
+    3: "grille",
+    4: "hood",
+    5: "left_back-door",
+    6: "left_back-wheel",
+    7: "left_back-window",
+    8: "left_fender",
+    9: "left_front-door",
+    10: "left_front-wheel",
+    11: "left_front-window",
+    12: "left_headlight",
+    13: "left_mirror",
+    14: "left_quarter-panel",
+    15: "left_rocker-panel",
+    16: "left_tail-light",
+    17: "license-plate",
+    18: "right_back-door",
+    19: "right_back-wheel",
+    20: "right_back-window",
+    21: "right_fender",
+    22: "right_front-door",
+    23: "right_front-wheel",
+    24: "right_front-window",
+    25: "right_headlight",
+    26: "right_mirror",
+    27: "right_quarter-panel",
+    28: "right_rocker-panel",
+    29: "right_tail-light",
+    30: "roof",
+    31: "trunk",
+    32: "windshield",
+}
+
 
 @dataclass
 class SegPrediction:
@@ -39,6 +87,14 @@ class SegPrediction:
     class_ids: np.ndarray       # shape (K,) int32
     masks: list[np.ndarray]     # K boolean masks of shape (orig_h, orig_w)
     names: dict[int, str]
+
+
+def _default_names_for_count(num_classes: int) -> dict[int, str]:
+    if num_classes == 6:
+        return dict(_DEFAULT_DAMAGE_NAMES)
+    if num_classes == 33:
+        return dict(_DEFAULT_PARTS_NAMES)
+    return {i: str(i) for i in range(num_classes)}
 
 
 def _parse_names_metadata(meta_map: dict[str, str], num_classes: int) -> dict[int, str]:
@@ -52,7 +108,7 @@ def _parse_names_metadata(meta_map: dict[str, str], num_classes: int) -> dict[in
                 return {i: str(v) for i, v in enumerate(parsed)}
         except Exception:
             pass
-    return {i: str(i) for i in range(num_classes)}
+    return _default_names_for_count(num_classes)
 
 
 def _letterbox(img_bgr: np.ndarray, target_size: int) -> tuple[np.ndarray, float, int, int]:
@@ -74,52 +130,96 @@ def _letterbox(img_bgr: np.ndarray, target_size: int) -> tuple[np.ndarray, float
 
 
 class OnnxYoloSegmenter:
-    """Self-contained ONNX Runtime YOLO-seg predictor (Preprocess + Inference + NMS + Masks)."""
+    """Self-contained OpenVINO / ONNX Runtime YOLO-seg predictor (Preprocess + Inference + NMS + Masks)."""
 
     def __init__(
         self,
         weights_path: str | Path,
         imgsz: int | None = None,
         intra_op_threads: int | None = None,
+        backend: str = "auto",
     ) -> None:
         self.weights_path = Path(weights_path)
         if not self.weights_path.exists():
             raise FileNotFoundError(f"ONNX weights not found: {self.weights_path}")
 
-        opts = ort.SessionOptions()
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        opts.inter_op_num_threads = 1
-        if intra_op_threads is not None:
-            opts.intra_op_num_threads = int(intra_op_threads)
+        env_backend = os.getenv("ONNX_BACKEND", "").strip().lower()
+        chosen = env_backend if (backend == "auto" and env_backend in {"openvino", "onnxruntime"}) else backend
+
+        use_openvino = False
+        if chosen in {"auto", "openvino"}:
+            try:
+                import openvino as ov  # noqa: F401
+
+                use_openvino = True
+            except ImportError:
+                if chosen == "openvino":
+                    raise
+                use_openvino = False
+
+        if use_openvino:
+            import openvino as ov
+
+            self.runtime_backend = "openvino"
+            core = ov.Core()
+            cfg: dict[Any, Any] = {
+                ov.properties.hint.performance_mode(): ov.properties.hint.PerformanceMode.LATENCY
+            }
+            if intra_op_threads is not None and int(intra_op_threads) > 0:
+                cfg[ov.properties.inference_num_threads()] = int(intra_op_threads)
+
+            self._ov_compiled = core.compile_model(str(self.weights_path), "CPU", cfg)
+            self._ov_req = self._ov_compiled.create_infer_request()
+            self._ov_out0 = self._ov_compiled.output(0)
+            self._ov_out1 = self._ov_compiled.output(1)
+
+            in_shape = self._ov_compiled.input(0).shape
+            in_h = int(in_shape[2]) if len(in_shape) >= 4 else (imgsz or 640)
+            self.imgsz = int(imgsz or in_h)
+
+            out0_shape = self._ov_out0.shape
+            out1_shape = self._ov_out1.shape
+            self.num_mask_coeffs = int(out1_shape[1])
+            self.num_classes = int(out0_shape[1]) - 4 - self.num_mask_coeffs
+            self.names = _default_names_for_count(self.num_classes)
+            self.intra_op_threads = int(intra_op_threads or 0)
         else:
-            env_threads = os.getenv("ONNX_INTRA_OP_THREADS", "").strip()
-            if env_threads.isdigit() and int(env_threads) > 0:
-                opts.intra_op_num_threads = int(env_threads)
+            import onnxruntime as ort
+
+            self.runtime_backend = "onnxruntime"
+            opts = ort.SessionOptions()
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            opts.inter_op_num_threads = 1
+            if intra_op_threads is not None:
+                opts.intra_op_num_threads = int(intra_op_threads)
             else:
-                # Default to half of logical cores (≈ physical cores) capped to [1, 16]
-                logical = os.cpu_count() or 2
-                opts.intra_op_num_threads = max(1, min(16, logical // 2 if logical >= 4 else logical))
+                env_threads = os.getenv("ONNX_INTRA_OP_THREADS", "").strip()
+                if env_threads.isdigit():
+                    opts.intra_op_num_threads = int(env_threads)
+                else:
+                    # 0 lets ONNX Runtime auto-detect physical cores (avoids SMT contention on 2-vCPU EC2)
+                    opts.intra_op_num_threads = 0
 
-        self.intra_op_threads = opts.intra_op_num_threads
-        self.session = ort.InferenceSession(
-            str(self.weights_path),
-            sess_options=opts,
-            providers=["CPUExecutionProvider"],
-        )
+            self.intra_op_threads = opts.intra_op_num_threads
+            self.session = ort.InferenceSession(
+                str(self.weights_path),
+                sess_options=opts,
+                providers=["CPUExecutionProvider"],
+            )
 
-        inp = self.session.get_inputs()[0]
-        self.input_name = inp.name
-        in_h = inp.shape[2] if len(inp.shape) >= 4 and isinstance(inp.shape[2], int) else (imgsz or 640)
-        self.imgsz = int(imgsz or in_h)
+            inp = self.session.get_inputs()[0]
+            self.input_name = inp.name
+            in_h = inp.shape[2] if len(inp.shape) >= 4 and isinstance(inp.shape[2], int) else (imgsz or 640)
+            self.imgsz = int(imgsz or in_h)
 
-        out0_shape = self.session.get_outputs()[0].shape
-        out1_shape = self.session.get_outputs()[1].shape
-        self.num_mask_coeffs = int(out1_shape[1]) if isinstance(out1_shape[1], int) else 32
-        channels = int(out0_shape[1])
-        self.num_classes = channels - 4 - self.num_mask_coeffs
+            out0_shape = self.session.get_outputs()[0].shape
+            out1_shape = self.session.get_outputs()[1].shape
+            self.num_mask_coeffs = int(out1_shape[1]) if isinstance(out1_shape[1], int) else 32
+            channels = int(out0_shape[1])
+            self.num_classes = channels - 4 - self.num_mask_coeffs
 
-        meta_map = self.session.get_modelmeta().custom_metadata_map
-        self.names = _parse_names_metadata(meta_map, self.num_classes)
+            meta_map = self.session.get_modelmeta().custom_metadata_map
+            self.names = _parse_names_metadata(meta_map, self.num_classes)
 
     def predict(
         self,
@@ -137,7 +237,13 @@ class OnnxYoloSegmenter:
         blob = blob[None, ...]
 
         # 2) Forward pass
-        out0, out1 = self.session.run(None, {self.input_name: blob})
+        if self.runtime_backend == "openvino":
+            res = self._ov_req.infer({0: blob})
+            out0 = res[self._ov_out0]
+            out1 = res[self._ov_out1]
+        else:
+            out0, out1 = self.session.run(None, {self.input_name: blob})
+
         preds = out0[0].T  # shape (N, 4 + C + 32)
         protos = out1[0]   # shape (32, proto_h, proto_w)
 
@@ -197,7 +303,6 @@ class OnnxYoloSegmenter:
 
         # 4) Decode segmentation masks from prototypes
         proto_c, proto_h, proto_w = protos.shape
-        # (K, 32) @ (32, proto_h*proto_w) -> (K, proto_h, proto_w)
         raw_masks = mask_coeffs @ protos.reshape(proto_c, -1)
         raw_masks = 1.0 / (1.0 + np.exp(-np.clip(raw_masks, -30.0, 30.0)))
         raw_masks = raw_masks.reshape(-1, proto_h, proto_w)
@@ -220,7 +325,6 @@ class OnnxYoloSegmenter:
                 cropped_proto.astype(np.float32), (orig_w, orig_h), interpolation=cv2.INTER_LINEAR
             )
             bin_mask = resized_mask > 0.5
-            # Zero out mask pixels outside the predicted bounding box (matches Ultralytics crop_mask)
             bx1, by1, bx2, by2 = boxes_orig[idx]
             ix1, iy1 = max(0, int(np.floor(bx1))), max(0, int(np.floor(by1)))
             ix2, iy2 = min(orig_w, int(np.ceil(bx2))), min(orig_h, int(np.ceil(by2)))

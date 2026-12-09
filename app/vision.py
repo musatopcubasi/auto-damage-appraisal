@@ -16,10 +16,13 @@ from app.onnx_seg import OnnxYoloSegmenter, SegPrediction, draw_seg_overlay
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_DMG_PT = PROJECT_ROOT / "weights" / "damageyolo26.pt"
+_PARTS_PT = PROJECT_ROOT / "weights" / "parts_segmentation.pt"
 _DMG_ONNX = PROJECT_ROOT / "weights" / "damageyolo26.onnx"
 _PARTS_ONNX = PROJECT_ROOT / "weights" / "parts_segmentation.onnx"
-DEFAULT_DAMAGE_WEIGHTS = _DMG_ONNX if _DMG_ONNX.exists() else (PROJECT_ROOT / "weights" / "damageyolo26.pt")
-DEFAULT_PARTS_WEIGHTS = _PARTS_ONNX if _PARTS_ONNX.exists() else (PROJECT_ROOT / "weights" / "parts_segmentation.pt")
+# Prefer local .pt (PyTorch GPU/CPU) when available; fall back to .onnx (OpenVINO / ORT) in Docker/EC2
+DEFAULT_DAMAGE_WEIGHTS = _DMG_PT if _DMG_PT.exists() else _DMG_ONNX
+DEFAULT_PARTS_WEIGHTS = _PARTS_PT if _PARTS_PT.exists() else _PARTS_ONNX
 DEFAULT_OUT_DIR = PROJECT_ROOT / "runs" / "vision"
 
 DAMAGE_TR: dict[str, str] = {
@@ -78,11 +81,17 @@ PART_GROUP_TR: dict[str, str] = {
     "right_back-wheel": "Tekerlek",
 }
 
-# Domain-valid part groups for specific optical/glass/tire damage classes
+# Domain-valid part groups & intrinsic fallback for self-identifying optical/glass/tire damage classes
 ALLOWED_PARTS_FOR_DAMAGE: dict[str, set[str]] = {
     "lamp broken": {"Far / Stop"},
     "glass shatter": {"Cam"},
     "tire flat": {"Tekerlek"},
+}
+
+INTRINSIC_PART_FOR_DAMAGE: dict[str, str] = {
+    "lamp broken": "Far / Stop",
+    "glass shatter": "Cam",
+    "tire flat": "Tekerlek",
 }
 
 
@@ -254,7 +263,7 @@ class VehicleDamageAnalyzer:
         raw_detections: list[dict[str, Any]] = []
         uncertain_detections: list[dict[str, Any]] = []
         # Group multiple damages occurring on the same physical part instance
-        grouped_by_part: dict[int | None, dict[str, Any]] = {}
+        grouped_by_part: dict[int | str | None, dict[str, Any]] = {}
 
         for cls_id, conf, d_mask in zip(
             dmg_pred.class_ids.tolist(), dmg_pred.scores.tolist(), dmg_pred.masks
@@ -285,23 +294,48 @@ class VehicleDamageAnalyzer:
 
             tr_name = DAMAGE_TR.get(en_name, en_name)
 
-            # Domain cross-check: keep mismatched part detections in uncertain_detections for review
-            allowed = ALLOWED_PARTS_FOR_DAMAGE.get(en_name)
-            if allowed and matched:
-                filtered = [ov for ov in matched if ov[0]["group_tr"] in allowed]
-                if not filtered:
-                    uncertain_detections.append(
+            # Self-identifying classes (lamp broken, glass shatter, tire flat):
+            # Prefer exact part match if parts_segmentation found it (for SVG left/right mapping),
+            # otherwise bypass parts_segmentation and assign directly to the intrinsic part group.
+            intrinsic_group = INTRINSIC_PART_FOR_DAMAGE.get(en_name)
+            if intrinsic_group is not None:
+                allowed = ALLOWED_PARTS_FOR_DAMAGE[en_name]
+                valid_overlaps = [ov for ov in overlaps if ov[0]["group_tr"] in allowed]
+                if valid_overlaps:
+                    matched = [valid_overlaps[0]]
+                else:
+                    area_pct_img = round((d_pixels / total_image_pixels) * 100.0, 2)
+                    raw_detections.append(
                         {
+                            "parca": intrinsic_group,
+                            "parca_detay": None,
                             "hasar_turu": tr_name,
                             "hasar_turu_en": en_name,
                             "guven": round(float(conf), 3),
-                            "ortusen_parcalar": [ov[0]["group_tr"] for ov in matched],
-                            "gorsel_hasar_orani_pct": round((d_pixels / total_image_pixels) * 100.0, 2),
-                            "not": "Beklenen parça grubu dışında tespit edildi; fiziki/görsel kontrol önerilir.",
+                            "parca_hasar_orani_pct": None,
+                            "gorsel_hasar_orani_pct": area_pct_img,
+                            "siddet": "Büyük",
                         }
                     )
+                    bucket = grouped_by_part.setdefault(
+                        f"intrinsic::{intrinsic_group}",
+                        {
+                            "parca": intrinsic_group,
+                            "parca_detay": None,
+                            "part_area_px": total_image_pixels,
+                            "is_unknown": False,
+                            "force_severity": "Büyük",
+                            "union_mask": np.zeros((h, w), dtype=bool),
+                            "damages": {},
+                        },
+                    )
+                    bucket["union_mask"] |= d_mask
+                    d_entry = bucket["damages"].setdefault(
+                        en_name, {"tr": tr_name, "max_conf": 0.0, "mask": np.zeros((h, w), dtype=bool)}
+                    )
+                    d_entry["max_conf"] = max(d_entry["max_conf"], float(conf))
+                    d_entry["mask"] |= d_mask
                     continue
-                matched = filtered
 
             if not matched:
                 area_pct_img = round((d_pixels / total_image_pixels) * 100.0, 2)
@@ -374,6 +408,7 @@ class VehicleDamageAnalyzer:
         for bucket in grouped_by_part.values():
             p_area = bucket["part_area_px"]
             is_unknown = bucket["is_unknown"]
+            forced_sev = bucket.get("force_severity")
             raw_total_pct = (int(bucket["union_mask"].sum()) / p_area) * 100.0
             hasarlar = []
             for en_name, info in bucket["damages"].items():
@@ -384,16 +419,16 @@ class VehicleDamageAnalyzer:
                         "hasar_turu_en": en_name,
                         "guven": round(info["max_conf"], 3),
                         "alan_orani_pct": round(raw_d_pct, 2),
-                        "siddet": "Belirsiz" if is_unknown else classify_severity(raw_d_pct),
+                        "siddet": forced_sev or ("Belirsiz" if is_unknown else classify_severity(raw_d_pct)),
                     }
                 )
             hasarlar.sort(key=lambda x: x["alan_orani_pct"], reverse=True)
             entry: dict[str, Any] = {
                 "parca": bucket["parca"],
                 "parca_detay": bucket["parca_detay"],
-                "oran_turu": "gorsel_alani" if is_unknown else "parca_yuzeyi",
+                "oran_turu": "gorsel_alani" if (is_unknown or forced_sev) else "parca_yuzeyi",
                 "toplam_hasar_orani_pct": round(raw_total_pct, 2),
-                "genel_siddet": "Belirsiz" if is_unknown else classify_severity(raw_total_pct),
+                "genel_siddet": forced_sev or ("Belirsiz" if is_unknown else classify_severity(raw_total_pct)),
                 "hasarlar": hasarlar,
             }
             hasarli_parcalar.append(entry)

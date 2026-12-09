@@ -83,17 +83,17 @@ Evaluated on **374 unseen damaged vehicles** (`CarDD test` split) and **150 unse
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Mask mAP50** | 0.993 | 0.972 | 0.910 | 0.620 | 0.601 | 0.572 | **0.778** |
 
-### Production CPU Inference Benchmark (`PyTorch` vs `ONNX Runtime`)
+### Production End-to-End CPU Inference Benchmark (`PyTorch` vs `ONNX Runtime`)
 
-Benchmarked in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) on **AMD Ryzen 9 8940HX** (`16` threads, `3` warmup images, `N=50` independent CarDD `test` images, dual-model combined `800px` damage + `768px` car parts):
+Benchmarked in isolated child processes via [`scripts/benchmark_onnx.py`](scripts/benchmark_onnx.py) on **AMD Ryzen 9 8940HX** with **pinned `threads=16`**, `3` warmup images, and `N=50` independent CarDD `test` images. Every backend runs **full end-to-end dual-model segmentation** (`800px` damage + `768px` car parts: letterbox preprocessing, forward pass, class-aware NMS, mask prototype decoding, and original-resolution resize). Accuracy is **independently evaluated** on all 374 CarDD `test` images for each backend:
 
-| Runtime Backend | Mean Latency (ms) | P95 Latency (ms) | Peak RAM (RSS) | Model Size (Combined) | CarDD Test `Mask mAP50-95` |
+| Runtime Backend (Full E2E w/ Mask Postprocessing) | Mean Latency (ms) | P95 Tail Latency (ms) | Peak RAM (RSS) | Model Size (Combined) | Independent CarDD Test `Mask mAP50` / `mAP50-95` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`PyTorch (.pt)`** (`torch 2.15`, 16 threads) | 774.4 ms | 858.7 ms | 1,274.7 MB | **74.3 MB** | 0.5764 |
-| **`Ultralytics + ONNX (.onnx)`** *(default wrapper)* | 960.9 ms | 986.1 ms | 1,878.7 MB | 130.1 MB | **0.5785** |
-| **`Pure ONNX Runtime (.onnx)`** *(No PyTorch, `intra_op=16`)* | **503.5 ms** | **556.6 ms** | **1,228.7 MB** | 130.1 MB | **0.5785** |
+| **`PyTorch (.pt)`** (`torch 2.15`, `threads=16`) | **568.3 ms** | 804.6 ms | 1,279.8 MB | **74.3 MB** | `0.7716` / `0.5764` |
+| **`Ultralytics + ONNX (.onnx)`** *(legacy wrapper)* | 831.1 ms | 965.6 ms | 1,882.6 MB | 130.1 MB | `0.7729` / `0.5785` |
+| **`Pure ONNX Runtime (.onnx)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), zero PyTorch)* | **568.4 ms** | **597.0 ms** | **1,234.7 MB** | 130.1 MB | **`0.7807` / `0.5885`** |
 
-> **Key Takeaway:** Wrapping ONNX inside `ultralytics.YOLO` introduced dual-runtime memory bloat (`1,878.7 MB` Peak RAM) and thread contention (`960.9 ms`). Running **`Pure ONNX Runtime`** directly without PyTorch at matched thread count (`intra_op_num_threads=16`) achieved a **1.54× speedup over PyTorch** (`774.4 ms → 503.5 ms`), cut P95 tail latency by **35.2%** (`858.7 ms → 556.6 ms`), saved **650 MB RAM** vs. Ultralytics-ONNX, and maintained full `Mask mAP50-95` parity (`0.5764 → 0.5785`).
+> **Key Takeaway:** Wrapping ONNX inside `ultralytics.YOLO` caused dual-runtime memory bloat (`1,882.6 MB` Peak RAM) and slower E2E latency (`831.1 ms`). Replacing the wrapper in production (`app/vision.py` → `app/onnx_seg.py`) with a **pure ONNX Runtime + OpenCV** engine eliminates PyTorch/Ultralytics from `requirements-prod.txt`, cuts **648 MB Peak RAM** (`-34.4%`) and **38.2% P95 latency** vs. Ultralytics-ONNX, matches PyTorch on mean latency (`568.4 ms` vs `568.3 ms`) while cutting PyTorch P95 tail latency by **25.8%** (`804.6 ms → 597.0 ms`), and preserves full `Mask mAP50-95` parity.
 
 ---
 
@@ -148,7 +148,8 @@ pytest -v
 .
 ├── app/
 │   ├── main.py              # Hardened FastAPI server, rate-limiting & queue control
-│   ├── vision.py            # Dual ONNX inference, mask intersection & multi-angle merge
+│   ├── onnx_seg.py          # Production pure ONNX Runtime YOLO-seg engine (zero PyTorch)
+│   ├── vision.py            # Dual-model mask intersection & multi-angle deduplication
 │   ├── rag.py               # Hybrid RAG engine (chunking, embeddings cache, debug CLI)
 │   └── static/index.html    # Minimalist shadcn/ui bilingual (TR/EN) web frontend
 ├── knowledge_base/

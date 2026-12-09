@@ -11,8 +11,8 @@ from typing import Any
 
 import cv2
 import numpy as np
-import torch
-from ultralytics import YOLO
+
+from app.onnx_seg import OnnxYoloSegmenter, SegPrediction, draw_seg_overlay
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -139,28 +139,72 @@ class VehicleDamageAnalyzer:
         if not self.parts_weights.exists():
             raise FileNotFoundError(f"Car-parts model weights not found: {self.parts_weights}")
 
-        using_onnx = (
-            self.damage_weights.suffix.lower() == ".onnx"
-            or self.parts_weights.suffix.lower() == ".onnx"
-        )
-        if device is not None:
-            self.device = device
-        elif using_onnx:
-            # ONNX Runtime CPUExecutionProvider: runs directly on CPU without CUDA init overhead.
-            self.device = "cpu"
-        else:
-            self.device = "0" if torch.cuda.is_available() else "cpu"
         self.damage_imgsz = damage_imgsz
         self.parts_imgsz = parts_imgsz
+        self._use_pure_onnx = (
+            self.damage_weights.suffix.lower() == ".onnx"
+            and self.parts_weights.suffix.lower() == ".onnx"
+            and (device is None or str(device).lower() == "cpu")
+        )
 
-        self.damage_model = YOLO(str(self.damage_weights), task="segment")
-        self.parts_model = YOLO(str(self.parts_weights), task="segment")
+        if self._use_pure_onnx:
+            self.device = "cpu"
+            self.damage_model: Any = OnnxYoloSegmenter(self.damage_weights, imgsz=self.damage_imgsz)
+            self.parts_model: Any = OnnxYoloSegmenter(self.parts_weights, imgsz=self.parts_imgsz)
+        else:
+            import torch
+            from ultralytics import YOLO
+
+            self.device = device if device is not None else ("0" if torch.cuda.is_available() else "cpu")
+            self.damage_model = YOLO(str(self.damage_weights), task="segment")
+            self.parts_model = YOLO(str(self.parts_weights), task="segment")
 
     def warmup(self) -> None:
         """Warm up ONNX Runtime sessions once at server startup."""
         dummy = np.zeros((64, 64, 3), dtype=np.uint8)
-        self.damage_model.predict(source=dummy, imgsz=self.damage_imgsz, device=self.device, verbose=False)
-        self.parts_model.predict(source=dummy, imgsz=self.parts_imgsz, device=self.device, verbose=False)
+        if self._use_pure_onnx:
+            self.damage_model.predict(dummy, conf=0.25)
+            self.parts_model.predict(dummy, conf=0.25)
+        else:
+            self.damage_model.predict(source=dummy, imgsz=self.damage_imgsz, device=self.device, verbose=False)
+            self.parts_model.predict(source=dummy, imgsz=self.parts_imgsz, device=self.device, verbose=False)
+
+    def _run_models(
+        self, img_bgr: np.ndarray, damage_conf: float, parts_conf: float
+    ) -> tuple[SegPrediction, SegPrediction, Any]:
+        """Run both models and return normalized SegPrediction objects (plus optional raw Ultralytics result)."""
+        if self._use_pure_onnx:
+            d_pred = self.damage_model.predict(img_bgr, conf=damage_conf)
+            p_pred = self.parts_model.predict(img_bgr, conf=parts_conf)
+            return d_pred, p_pred, None
+
+        h, w = img_bgr.shape[:2]
+        dmg_res = self.damage_model.predict(
+            source=img_bgr, imgsz=self.damage_imgsz, conf=damage_conf, device=self.device, verbose=False
+        )[0]
+        part_res = self.parts_model.predict(
+            source=img_bgr, imgsz=self.parts_imgsz, conf=parts_conf, device=self.device, verbose=False
+        )[0]
+
+        def _to_seg(res) -> SegPrediction:
+            masks = extract_binary_masks(res, (h, w))
+            if res.boxes is None or len(masks) != len(res.boxes):
+                return SegPrediction(
+                    boxes_xyxy=np.zeros((0, 4), dtype=np.float32),
+                    scores=np.zeros((0,), dtype=np.float32),
+                    class_ids=np.zeros((0,), dtype=np.int32),
+                    masks=[],
+                    names=dict(res.names),
+                )
+            return SegPrediction(
+                boxes_xyxy=res.boxes.xyxy.detach().cpu().numpy().astype(np.float32),
+                scores=res.boxes.conf.detach().cpu().numpy().astype(np.float32),
+                class_ids=res.boxes.cls.detach().cpu().numpy().astype(np.int32),
+                masks=masks,
+                names=dict(res.names),
+            )
+
+        return _to_seg(dmg_res), _to_seg(part_res), dmg_res
 
     def analyze(
         self,
@@ -174,7 +218,8 @@ class VehicleDamageAnalyzer:
         if not image_path.exists():
             raise FileNotFoundError(f"Image not found: {image_path}")
 
-        img_bgr = cv2.imread(str(image_path))
+        arr = np.frombuffer(image_path.read_bytes(), dtype=np.uint8)
+        img_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img_bgr is None:
             raise ValueError(f"Unable to decode image: {image_path}")
         h, w = img_bgr.shape[:2]
@@ -191,165 +236,148 @@ class VehicleDamageAnalyzer:
         total_image_pixels = h * w
 
         t0 = time.perf_counter()
-        dmg_res = self.damage_model.predict(
-            source=img_bgr,
-            imgsz=self.damage_imgsz,
-            conf=damage_conf,
-            device=self.device,
-            verbose=False,
-        )[0]
-        part_res = self.parts_model.predict(
-            source=img_bgr,
-            imgsz=self.parts_imgsz,
-            conf=parts_conf,
-            device=self.device,
-            verbose=False,
-        )[0]
+        dmg_pred, part_pred, raw_dmg_res = self._run_models(img_bgr, damage_conf, parts_conf)
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
         # 1) Extract detected vehicle body-panel masks
-        part_masks = extract_binary_masks(part_res, (h, w))
         parts: list[dict[str, Any]] = []
-        if part_res.boxes is not None and len(part_masks) == len(part_res.boxes):
-            for idx, (cls_id, conf, mask) in enumerate(
-                zip(part_res.boxes.cls.tolist(), part_res.boxes.conf.tolist(), part_masks)
-            ):
-                raw_name = part_res.names[int(cls_id)]
-                group_tr = PART_GROUP_TR.get(raw_name, raw_name)
-                area_px = int(mask.sum())
-                if area_px == 0:
-                    continue
-                parts.append(
-                    {
-                        "part_idx": idx,
-                        "raw_name": raw_name,
-                        "group_tr": group_tr,
-                        "conf": float(conf),
-                        "area_px": area_px,
-                        "mask": mask,
-                    }
-                )
+        for idx, (cls_id, conf, mask) in enumerate(
+            zip(part_pred.class_ids.tolist(), part_pred.scores.tolist(), part_pred.masks)
+        ):
+            raw_name = part_pred.names[int(cls_id)]
+            group_tr = PART_GROUP_TR.get(raw_name, raw_name)
+            area_px = int(mask.sum())
+            if area_px == 0:
+                continue
+            parts.append(
+                {
+                    "part_idx": idx,
+                    "raw_name": raw_name,
+                    "group_tr": group_tr,
+                    "conf": float(conf),
+                    "area_px": area_px,
+                    "mask": mask,
+                }
+            )
 
         # 2) Intersect damage masks with body-panel masks
-        dmg_masks = extract_binary_masks(dmg_res, (h, w))
         raw_detections: list[dict[str, Any]] = []
         uncertain_detections: list[dict[str, Any]] = []
         # Group multiple damages occurring on the same physical part instance
         grouped_by_part: dict[int | None, dict[str, Any]] = {}
 
-        if dmg_res.boxes is not None and len(dmg_masks) == len(dmg_res.boxes):
-            for cls_id, conf, d_mask in zip(
-                dmg_res.boxes.cls.tolist(), dmg_res.boxes.conf.tolist(), dmg_masks
-            ):
-                en_name = dmg_res.names[int(cls_id)]
-                min_cls_conf = max(damage_conf, DAMAGE_CONF_THRESHOLDS.get(en_name, damage_conf))
-                if conf < min_cls_conf:
-                    continue
+        for cls_id, conf, d_mask in zip(
+            dmg_pred.class_ids.tolist(), dmg_pred.scores.tolist(), dmg_pred.masks
+        ):
+            en_name = dmg_pred.names[int(cls_id)]
+            min_cls_conf = max(damage_conf, DAMAGE_CONF_THRESHOLDS.get(en_name, damage_conf))
+            if conf < min_cls_conf:
+                continue
 
-                d_pixels = int(d_mask.sum())
-                if d_pixels == 0:
-                    continue
+            d_pixels = int(d_mask.sum())
+            if d_pixels == 0:
+                continue
 
-                # Compute pixel overlap against all detected parts
-                overlaps: list[tuple[dict[str, Any], int, float, np.ndarray]] = []
-                for p in parts:
-                    inter_mask = d_mask & p["mask"]
-                    inter_px = int(inter_mask.sum())
-                    if inter_px > 0:
-                        overlaps.append((p, inter_px, inter_px / d_pixels, inter_mask))
+            # Compute pixel overlap against all detected parts
+            overlaps: list[tuple[dict[str, Any], int, float, np.ndarray]] = []
+            for p in parts:
+                inter_mask = d_mask & p["mask"]
+                inter_px = int(inter_mask.sum())
+                if inter_px > 0:
+                    overlaps.append((p, inter_px, inter_px / d_pixels, inter_mask))
 
-                overlaps.sort(key=lambda x: x[1], reverse=True)
+            overlaps.sort(key=lambda x: x[1], reverse=True)
 
-                # Keep parts with >= min_overlap_ratio overlap; fallback to highest overlap
-                matched = [ov for ov in overlaps if ov[2] >= min_overlap_ratio]
-                if not matched and overlaps:
-                    matched = [overlaps[0]]
+            # Keep parts with >= min_overlap_ratio overlap; fallback to highest overlap
+            matched = [ov for ov in overlaps if ov[2] >= min_overlap_ratio]
+            if not matched and overlaps:
+                matched = [overlaps[0]]
 
-                tr_name = DAMAGE_TR.get(en_name, en_name)
+            tr_name = DAMAGE_TR.get(en_name, en_name)
 
-                # Domain cross-check: keep mismatched part detections in uncertain_detections for review
-                allowed = ALLOWED_PARTS_FOR_DAMAGE.get(en_name)
-                if allowed and matched:
-                    filtered = [ov for ov in matched if ov[0]["group_tr"] in allowed]
-                    if not filtered:
-                        uncertain_detections.append(
-                            {
-                                "hasar_turu": tr_name,
-                                "hasar_turu_en": en_name,
-                                "guven": round(float(conf), 3),
-                                "ortusen_parcalar": [ov[0]["group_tr"] for ov in matched],
-                                "gorsel_hasar_orani_pct": round((d_pixels / total_image_pixels) * 100.0, 2),
-                                "not": "Beklenen parça grubu dışında tespit edildi; fiziki/görsel kontrol önerilir.",
-                            }
-                        )
-                        continue
-                    matched = filtered
-
-                if not matched:
-                    area_pct_img = round((d_pixels / total_image_pixels) * 100.0, 2)
-                    raw_detections.append(
+            # Domain cross-check: keep mismatched part detections in uncertain_detections for review
+            allowed = ALLOWED_PARTS_FOR_DAMAGE.get(en_name)
+            if allowed and matched:
+                filtered = [ov for ov in matched if ov[0]["group_tr"] in allowed]
+                if not filtered:
+                    uncertain_detections.append(
                         {
-                            "parca": "Bilinmeyen Parça",
-                            "parca_detay": None,
                             "hasar_turu": tr_name,
                             "hasar_turu_en": en_name,
                             "guven": round(float(conf), 3),
-                            "parca_hasar_orani_pct": None,
-                            "gorsel_hasar_orani_pct": area_pct_img,
-                            "siddet": "Belirsiz",
+                            "ortusen_parcalar": [ov[0]["group_tr"] for ov in matched],
+                            "gorsel_hasar_orani_pct": round((d_pixels / total_image_pixels) * 100.0, 2),
+                            "not": "Beklenen parça grubu dışında tespit edildi; fiziki/görsel kontrol önerilir.",
                         }
                     )
-                    bucket = grouped_by_part.setdefault(
-                        None,
-                        {
-                            "parca": "Bilinmeyen Parça",
-                            "parca_detay": None,
-                            "part_area_px": total_image_pixels,
-                            "is_unknown": True,
-                            "union_mask": np.zeros((h, w), dtype=bool),
-                            "damages": {},
-                        },
-                    )
-                    bucket["union_mask"] |= d_mask
-                    d_entry = bucket["damages"].setdefault(
-                        en_name, {"tr": tr_name, "max_conf": 0.0, "mask": np.zeros((h, w), dtype=bool)}
-                    )
-                    d_entry["max_conf"] = max(d_entry["max_conf"], float(conf))
-                    d_entry["mask"] |= d_mask
                     continue
+                matched = filtered
 
-                for p, inter_px, overlap_ratio, inter_mask in matched:
-                    raw_part_pct = (inter_px / p["area_px"]) * 100.0
-                    raw_detections.append(
-                        {
-                            "parca": p["group_tr"],
-                            "parca_detay": p["raw_name"],
-                            "hasar_turu": tr_name,
-                            "hasar_turu_en": en_name,
-                            "guven": round(float(conf), 3),
-                            "hasar_ortusme_orani": round(overlap_ratio, 3),
-                            "parca_hasar_orani_pct": round(raw_part_pct, 2),
-                            "siddet": classify_severity(raw_part_pct),
-                        }
-                    )
+            if not matched:
+                area_pct_img = round((d_pixels / total_image_pixels) * 100.0, 2)
+                raw_detections.append(
+                    {
+                        "parca": "Bilinmeyen Parça",
+                        "parca_detay": None,
+                        "hasar_turu": tr_name,
+                        "hasar_turu_en": en_name,
+                        "guven": round(float(conf), 3),
+                        "parca_hasar_orani_pct": None,
+                        "gorsel_hasar_orani_pct": area_pct_img,
+                        "siddet": "Belirsiz",
+                    }
+                )
+                bucket = grouped_by_part.setdefault(
+                    None,
+                    {
+                        "parca": "Bilinmeyen Parça",
+                        "parca_detay": None,
+                        "part_area_px": total_image_pixels,
+                        "is_unknown": True,
+                        "union_mask": np.zeros((h, w), dtype=bool),
+                        "damages": {},
+                    },
+                )
+                bucket["union_mask"] |= d_mask
+                d_entry = bucket["damages"].setdefault(
+                    en_name, {"tr": tr_name, "max_conf": 0.0, "mask": np.zeros((h, w), dtype=bool)}
+                )
+                d_entry["max_conf"] = max(d_entry["max_conf"], float(conf))
+                d_entry["mask"] |= d_mask
+                continue
 
-                    bucket = grouped_by_part.setdefault(
-                        p["part_idx"],
-                        {
-                            "parca": p["group_tr"],
-                            "parca_detay": p["raw_name"],
-                            "part_area_px": p["area_px"],
-                            "is_unknown": False,
-                            "union_mask": np.zeros((h, w), dtype=bool),
-                            "damages": {},
-                        },
-                    )
-                    bucket["union_mask"] |= inter_mask
-                    d_entry = bucket["damages"].setdefault(
-                        en_name, {"tr": tr_name, "max_conf": 0.0, "mask": np.zeros((h, w), dtype=bool)}
-                    )
-                    d_entry["max_conf"] = max(d_entry["max_conf"], float(conf))
-                    d_entry["mask"] |= inter_mask
+            for p, inter_px, overlap_ratio, inter_mask in matched:
+                raw_part_pct = (inter_px / p["area_px"]) * 100.0
+                raw_detections.append(
+                    {
+                        "parca": p["group_tr"],
+                        "parca_detay": p["raw_name"],
+                        "hasar_turu": tr_name,
+                        "hasar_turu_en": en_name,
+                        "guven": round(float(conf), 3),
+                        "hasar_ortusme_orani": round(overlap_ratio, 3),
+                        "parca_hasar_orani_pct": round(raw_part_pct, 2),
+                        "siddet": classify_severity(raw_part_pct),
+                    }
+                )
+
+                bucket = grouped_by_part.setdefault(
+                    p["part_idx"],
+                    {
+                        "parca": p["group_tr"],
+                        "parca_detay": p["raw_name"],
+                        "part_area_px": p["area_px"],
+                        "is_unknown": False,
+                        "union_mask": np.zeros((h, w), dtype=bool),
+                        "damages": {},
+                    },
+                )
+                bucket["union_mask"] |= inter_mask
+                d_entry = bucket["damages"].setdefault(
+                    en_name, {"tr": tr_name, "max_conf": 0.0, "mask": np.zeros((h, w), dtype=bool)}
+                )
+                d_entry["max_conf"] = max(d_entry["max_conf"], float(conf))
+                d_entry["mask"] |= inter_mask
 
         # 3) Build per-part aggregated summary for downstream RAG
         hasarli_parcalar: list[dict[str, Any]] = []
@@ -389,7 +417,10 @@ class VehicleDamageAnalyzer:
         if save_vis_path is not None:
             save_vis_path = Path(save_vis_path)
             save_vis_path.parent.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(save_vis_path), dmg_res.plot())
+            vis_img = draw_seg_overlay(img_bgr, dmg_pred) if raw_dmg_res is None else raw_dmg_res.plot()
+            ok, encoded = cv2.imencode(".jpg", vis_img)
+            if ok:
+                save_vis_path.write_bytes(encoded.tobytes())
             saved_vis = str(save_vis_path)
 
         return {

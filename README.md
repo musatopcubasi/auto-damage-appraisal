@@ -3,9 +3,14 @@
 [![CI](https://github.com/musatopcubasi/auto-damage-appraisal/actions/workflows/ci.yml/badge.svg)](https://github.com/musatopcubasi/auto-damage-appraisal/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-18181b)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-18181b)
-![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-CPU-18181b)
+![OpenVINO](https://img.shields.io/badge/OpenVINO-CPU-18181b)
+[![License: MIT](https://img.shields.io/badge/License-MIT-18181b.svg)](LICENSE)
 
-An end-to-end, production-hardened **computer vision + cross-lingual Hybrid RAG** system for preliminary automotive insurance appraisal. Given 1–6 multi-angle photos of a vehicle, it runs dual ONNX segmentation models on CPU, intersects damage masks with 33 body-panel classes, deduplicates overlapping panels across angles, retrieves relevant Turkish insurance & repair standards (SEDDK, TSB, AZT), and synthesizes a concise, explainable preliminary appraisal report in **Turkish (`TR`) or English (`EN`)** with an interactive top-down vehicle body diagram.
+An end-to-end, production-hardened **computer vision + cross-lingual Hybrid RAG** system for preliminary automotive insurance appraisal. Given 1–6 multi-angle photos of a vehicle, it runs dual segmentation models, intersects damage masks with 33 body-panel classes, deduplicates overlapping panels across angles, retrieves relevant Turkish insurance & repair standards (SEDDK, TSB, AZT), and synthesizes a concise, explainable preliminary appraisal report in **Turkish (`TR`) or English (`EN`)** with an interactive top-down vehicle body diagram.
+
+<p align="center">
+  <img src="docs/demo.gif" alt="Auto Damage Appraisal Demo (EN mode: multi-angle upload, interactive body diagram, and RAG evidence panel)" width="960" />
+</p>
 
 ---
 

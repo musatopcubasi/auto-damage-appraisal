@@ -36,9 +36,9 @@ flowchart LR
 - **Dual ONNX CPU Segmentation:** Zero-padding-shift polygon alignment (`result.masks.xy` + `cv2.fillPoly`) between `damageyolo26.onnx` (`800px`) and `parts_segmentation.onnx` (`768px`).
 - **Multi-Angle Deduplication:** Upload 1 to 6 photos from different angles; overlapping panels are merged by `parca_detay` keeping the clearest severity estimate.
 - **Cross-Lingual Hybrid RAG:** Retrieves curated Turkish insurance & appraisal rules (`knowledge_base/01`–`04`, backed by 13 official PDFs listed in `knowledge_base/SOURCES.md`) using deterministic part matching + cosine vector search (`text-embedding-3-small`), and outputs structured reports in **Turkish or English**.
-- **Explainable AI & Legal Honesty:** Collapsible **RAG Sources & Technical Rationale** panel exposes per-panel reasoning and exact retrieved knowledge-base sections. Strictly distinguishes 2D pixel-area proxy percentages from physical cm/mm measurements and never fabricates currency prices or law articles.
+- **Explainable AI & Legal Honesty:** Collapsible **RAG Sources & Technical Rationale** panel exposes per-panel reasoning and exact retrieved knowledge-base sections, enforced end-to-end via strict Pydantic JSON schemas (`responses.parse` + `Literal` decision tags). Strictly distinguishes 2D pixel-area proxy percentages from physical cm/mm measurements and never fabricates currency prices or law articles.
 - **Interactive Vehicle Body Diagram:** Top-down SVG appraisal diagram color-coded by decision severity with bidirectional hover highlighting between the table and car panels, plus clean print/PDF export.
-- **Production Hardening:** Strict `.jpg/.jpeg/.png` whitelist, magic-byte & `cv2.imdecode` validation, 8 MB / 8000×8000 decompression-bomb guard, per-IP rate limiting (`3/min`, `15/day`), global daily cap (`100/day`), and single-concurrency inference lock (`asyncio.Semaphore(1)` + bounded queue).
+- **Production Hardening:** Strict `.jpg/.jpeg/.png` whitelist, streaming 8 MB upload cutoff, pre-decode PNG/JPEG header dimension guard (`8000×8000` / `40 MP`), `cv2.imdecode` validation, trusted-proxy IP checks (`TRUSTED_PROXY_IPS`), bounded IP rate-limit buckets (`3/min`, `15/day`), global daily cap (`100/day`), and single-concurrency inference lock (`asyncio.Semaphore(1)` + bounded queue).
 
 ---
 
@@ -104,6 +104,21 @@ Models were trained on 2× T4 GPUs, while cloud production inference targets **G
 | **`OpenVINO CPU (Auto Precision)`** *(Production [`app/onnx_seg.py`](app/onnx_seg.py), `3×30`)* | **`449.3 ± 1.3 ms`** | **`458.5 ± 1.6 ms`** | **`626.7 MB`** | `130.1 MB` | **`0.7703` / `0.5665`** |
 
 > **Key Takeaway (Runtime + Precision Ablation):** Stage-level profiling showed **98.7%** of Pure ONNX Runtime latency sat inside `CPUExecutionProvider` (MLAS) rather than postprocessing (`33 ms` total). Comparing `OpenVINO Forced FP32` (`1,845.2 ms`) against `OpenVINO Auto Precision` (`449.3 ± 1.3 ms`) proves the **4.1× speedup** on AWS EC2 `m7i-flex.large` comes from OpenVINO's automatic lower-precision execution on 4th Gen Intel Xeon Sapphire Rapids rather than runtime switching alone — achieving **3.11× faster latency than PyTorch CPU**, **626.7 MB Peak RAM** (`-63.5%` vs. Ultralytics-ONNX, `-39.2%` vs. PyTorch), zero PyTorch in Docker, and full official `pycocotools` `segm AP@50:95` parity (`0.5665` vs `0.5676`, Δ `-0.0011`).
+
+### Benchmark Artifacts & Visual Evidence
+
+Raw metrics, training configurations, and charts are published in [`docs/benchmarks/`](docs/benchmarks/) (and see [`MODEL_CARD.md`](MODEL_CARD.md) for dataset provenance and limitations):
+
+<p align="center">
+  <img src="docs/benchmarks/hard_negative_ablation.png" alt="Hard-negative training ablation chart" width="880" />
+</p>
+<p align="center">
+  <img src="docs/benchmarks/ec2_inference_benchmark.png" alt="AWS EC2 m7i-flex.large inference latency and peak RAM chart" width="880" />
+</p>
+
+- [`docs/benchmarks/hard_negative_ablation.json`](docs/benchmarks/hard_negative_ablation.json) — Full per-class false-positive breakdown & CarDD test metrics
+- [`docs/benchmarks/ec2_m7i_flex_benchmark.json`](docs/benchmarks/ec2_m7i_flex_benchmark.json) — AWS EC2 `m7i-flex.large` backend latency, RSS RAM, and COCOeval parity data
+- [`docs/benchmarks/yolo11m_seg_800_args.yaml`](docs/benchmarks/yolo11m_seg_800_args.yaml) & [`docs/benchmarks/yolo11m_seg_800_results.csv`](docs/benchmarks/yolo11m_seg_800_results.csv) — Baseline YOLO training hyperparameters and epoch-level curves
 
 ---
 
@@ -176,10 +191,11 @@ pytest -v
 │   ├── damageyolo26.onnx
 │   └── parts_segmentation.onnx
 ├── .github/workflows/ci.yml # Automated pytest GitHub Actions workflow
-├── run_eksper.py            # Concise TR/EN structured JSON appraisal runner
+├── run_eksper.py            # Concise TR/EN Pydantic Structured Outputs appraisal runner
+├── MODEL_CARD.md            # Model provenance, metrics, and known limitations
 ├── Dockerfile               # Lightweight CPU-only production container
 ├── docker-compose.yml       # Single-command EC2 deployment config
-└── requirements-prod.txt    # CPU-only production dependencies
+└── requirements-prod.txt    # Bounded CPU-only production dependencies
 ```
 
 ---

@@ -124,3 +124,72 @@ def test_rate_limit_blocks_fourth_request_and_forwards_lang(client: TestClient, 
         data={"lang": "en"},
     )
     assert blocked.status_code == 429
+
+
+def test_untrusted_proxy_headers_ignored_trusted_honored() -> None:
+    class FakeClient:
+        def __init__(self, host: str) -> None:
+            self.host = host
+
+    class FakeRequest:
+        def __init__(self, peer_host: str, headers: dict[str, str]) -> None:
+            self.client = FakeClient(peer_host)
+            self.headers = headers
+
+    # Spoofed CF/XFF headers from an untrusted peer must be ignored
+    untrusted_req = FakeRequest(
+        "198.51.100.42",
+        {"cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8"},
+    )
+    assert main_mod.get_client_ip(untrusted_req) == "198.51.100.42"
+
+    # Trusted proxy peer (default 127.0.0.1) honors cf-connecting-ip / x-forwarded-for
+    trusted_cf_req = FakeRequest(
+        "127.0.0.1",
+        {"cf-connecting-ip": "203.0.113.10", "x-forwarded-for": "5.6.7.8"},
+    )
+    assert main_mod.get_client_ip(trusted_cf_req) == "203.0.113.10"
+
+    trusted_xff_req = FakeRequest(
+        "127.0.0.1",
+        {"x-forwarded-for": "203.0.113.11, 10.0.0.1"},
+    )
+    assert main_mod.get_client_ip(trusted_xff_req) == "203.0.113.11"
+
+
+def test_predecode_png_bomb_rejected_before_imdecode(client: TestClient, monkeypatch) -> None:
+    import struct
+
+    def forbid_imdecode(*_args, **_kwargs):
+        raise AssertionError("cv2.imdecode should not be called when header exceeds pixel/dim guard")
+
+    monkeypatch.setattr(main_mod.cv2, "imdecode", forbid_imdecode)
+
+    # Minimal 25-byte PNG header claiming 20000x20000 pixels
+    bomb_png = (
+        b"\x89PNG\r\n\x1a\n"
+        + struct.pack(">I", 13)
+        + b"IHDR"
+        + struct.pack(">II", 20000, 20000)
+        + b"\x08\x02\x00\x00\x00"
+    )
+    res = client.post(
+        "/api/analyze",
+        files=[("files", ("bomb.png", bomb_png, "image/png"))],
+    )
+    assert res.status_code == 400
+
+
+def test_prune_stale_ip_buckets_evicts_expired_entries() -> None:
+    from collections import deque
+
+    main_mod._ip_minute_hits.clear()
+    main_mod._ip_minute_hits["old.ip"] = deque([100.0])
+    main_mod._ip_minute_hits["fresh.ip"] = deque([190.0])
+
+    removed = main_mod._prune_stale_ip_buckets(now=200.0)
+    assert removed == 1
+    assert "old.ip" not in main_mod._ip_minute_hits
+    assert "fresh.ip" in main_mod._ip_minute_hits
+    main_mod._ip_minute_hits.clear()
+

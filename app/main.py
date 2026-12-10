@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import os
+import struct
 import sys
 import tempfile
 import time
@@ -36,7 +38,26 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 MAX_FILES = 6
 MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024  # 8 MB per file
-MAX_IMAGE_DIM = 8000  # Decompression bomb guard
+UPLOAD_CHUNK_SIZE = 64 * 1024  # 64 KB streaming chunk size
+MAX_IMAGE_DIM = 8000  # Decompression bomb width/height guard
+MAX_IMAGE_PIXELS = 40_000_000  # 40 MP total pixel budget
+_MAX_TRACKED_IPS = 2000
+
+# Only trust forwarded IP headers when peer matches configured reverse proxies
+def _parse_trusted_proxies(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in raw.split(","):
+        token = item.strip()
+        if not token:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(token, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+_trusted_proxy_networks = _parse_trusted_proxies(os.getenv("TRUSTED_PROXY_IPS", "127.0.0.1,::1"))
 
 # Rate-limit and concurrency settings (overridable via .env)
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "3"))
@@ -63,14 +84,39 @@ def get_analyzer() -> VehicleDamageAnalyzer:
     return _analyzer
 
 
+def _is_trusted_proxy(peer_ip: str | None) -> bool:
+    if not peer_ip:
+        return False
+    try:
+        addr = ipaddress.ip_address(peer_ip.strip())
+    except ValueError:
+        return False
+    return any(addr in net for net in _trusted_proxy_networks)
+
+
 def get_client_ip(request: Request) -> str:
-    cf_ip = request.headers.get("cf-connecting-ip")
-    if cf_ip:
-        return cf_ip.strip()
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    peer_ip = request.client.host if request.client else None
+    if _is_trusted_proxy(peer_ip):
+        cf_ip = request.headers.get("cf-connecting-ip")
+        if cf_ip and cf_ip.strip():
+            return cf_ip.strip()
+        xff = request.headers.get("x-forwarded-for")
+        if xff and xff.split(",")[0].strip():
+            return xff.split(",")[0].strip()
+    return peer_ip or "unknown"
+
+
+def _prune_stale_ip_buckets(now: float) -> int:
+    """Evict expired IP minute-window entries to prevent unbounded memory growth."""
+    stale_ips = [ip for ip, dq in _ip_minute_hits.items() if not dq or (now - dq[-1]) > 60.0]
+    for ip in stale_ips:
+        del _ip_minute_hits[ip]
+    if len(_ip_minute_hits) > _MAX_TRACKED_IPS:
+        overflow = len(_ip_minute_hits) - _MAX_TRACKED_IPS
+        oldest = sorted(_ip_minute_hits.items(), key=lambda item: item[1][-1] if item[1] else 0.0)[:overflow]
+        for ip, _ in oldest:
+            del _ip_minute_hits[ip]
+    return len(stale_ips)
 
 
 def check_and_record_rate_limit(client_ip: str) -> None:
@@ -90,6 +136,9 @@ def check_and_record_rate_limit(client_ip: str) -> None:
         )
 
     now = time.monotonic()
+    if len(_ip_minute_hits) >= 256:
+        _prune_stale_ip_buckets(now)
+
     q = _ip_minute_hits[client_ip]
     while q and (now - q[0]) > 60.0:
         q.popleft()
@@ -111,8 +160,68 @@ def check_and_record_rate_limit(client_ip: str) -> None:
     _daily_global_hits += 1
 
 
+async def read_upload_bounded(upload: UploadFile, max_bytes: int, filename: str) -> bytes:
+    """Stream upload in chunks so oversized payloads abort before full RAM allocation."""
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{filename} 8 MB sınırını aşıyor. Lütfen daha küçük bir fotoğraf yükleyin.",
+            )
+    return bytes(buf)
+
+
+_JPEG_SOF_MARKERS = frozenset({
+    0xC0, 0xC1, 0xC2, 0xC3,
+    0xC5, 0xC6, 0xC7,
+    0xC9, 0xCA, 0xCB,
+    0xCD, 0xCE, 0xCF,
+})
+
+
+def _parse_image_dimensions_from_header(raw_bytes: bytes, ext: str) -> tuple[int, int] | None:
+    """Inspect PNG IHDR or JPEG SOF header dimensions before full pixel decode."""
+    if ext == ".png":
+        if len(raw_bytes) >= 24 and raw_bytes[:8] == b"\x89PNG\r\n\x1a\n" and raw_bytes[12:16] == b"IHDR":
+            w, h = struct.unpack(">II", raw_bytes[16:24])
+            return (w, h)
+        return None
+
+    if ext in {".jpg", ".jpeg"} and len(raw_bytes) >= 4 and raw_bytes[:2] == b"\xff\xd8":
+        pos = 2
+        n = len(raw_bytes)
+        while pos < n:
+            while pos < n and raw_bytes[pos] != 0xFF:
+                pos += 1
+            while pos < n and raw_bytes[pos] == 0xFF:
+                pos += 1
+            if pos >= n:
+                break
+            marker = raw_bytes[pos]
+            pos += 1
+            if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+                continue
+            if marker == 0xDA:  # Start of Scan
+                break
+            if pos + 2 > n:
+                break
+            seg_len = struct.unpack(">H", raw_bytes[pos : pos + 2])[0]
+            if seg_len < 2 or pos + seg_len > n:
+                break
+            if marker in _JPEG_SOF_MARKERS and pos + 7 <= n:
+                h, w = struct.unpack(">HH", raw_bytes[pos + 3 : pos + 7])
+                return (w, h)
+            pos += seg_len
+    return None
+
+
 def validate_image_bytes(raw_bytes: bytes, ext: str, filename: str) -> None:
-    """Verify file size, JPEG/PNG magic bytes, OpenCV decode integrity, and dimensions."""
+    """Verify file size, JPEG/PNG magic bytes, pre-decode dimensions, and OpenCV decode."""
     if not raw_bytes:
         raise HTTPException(status_code=400, detail=f"Boş dosya: {filename}")
     if len(raw_bytes) > MAX_FILE_SIZE_BYTES:
@@ -128,12 +237,21 @@ def validate_image_bytes(raw_bytes: bytes, ext: str, filename: str) -> None:
     if ext == ".png" and not is_png:
         raise HTTPException(status_code=400, detail=f"Geçersiz PNG dosya içeriği: {filename}")
 
+    header_dims = _parse_image_dimensions_from_header(raw_bytes, ext)
+    if header_dims is not None:
+        hw, hh = header_dims
+        if hw == 0 or hh == 0 or hw > MAX_IMAGE_DIM or hh > MAX_IMAGE_DIM or (hw * hh) > MAX_IMAGE_PIXELS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Desteklenmeyen görsel çözünürlüğü ({hw}x{hh}): {filename}",
+            )
+
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise HTTPException(status_code=400, detail=f"Bozuk veya okunamayan görsel: {filename}")
     h, w = img.shape[:2]
-    if h == 0 or w == 0 or h > MAX_IMAGE_DIM or w > MAX_IMAGE_DIM:
+    if h == 0 or w == 0 or h > MAX_IMAGE_DIM or w > MAX_IMAGE_DIM or (w * h) > MAX_IMAGE_PIXELS:
         raise HTTPException(
             status_code=400,
             detail=f"Desteklenmeyen görsel çözünürlüğü ({w}x{h}): {filename}",
@@ -264,7 +382,7 @@ async def analyze_images(
                 status_code=400,
                 detail=f"Desteklenmeyen format ({safe_name}). Yalnızca JPG, JPEG veya PNG yükleyebilirsiniz.",
             )
-        raw_bytes = await upload.read()
+        raw_bytes = await read_upload_bounded(upload, MAX_FILE_SIZE_BYTES, safe_name)
         validate_image_bytes(raw_bytes, ext, safe_name)
         validated_files.append((safe_name, ext, raw_bytes))
 

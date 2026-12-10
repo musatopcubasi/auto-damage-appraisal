@@ -1,0 +1,115 @@
+[
+  {
+    "model": "YOLO11m-seg (Baseline)",
+    "weights": "best.pt",
+    "cardd_test": {
+      "mask_precision": 0.6814,
+      "mask_recall": 0.6033,
+      "mask_map50": 0.649,
+      "mask_map50_95": 0.4742,
+      "box_map50": 0.6656,
+      "box_map50_95": 0.5063
+    },
+    "clean_cars": {
+      "num_clean_images": 150,
+      "raw_conf_025": {
+        "fp_images": 84,
+        "fpr_pct": 56.0,
+        "total_fps": 115,
+        "fp_per_image": 0.767,
+        "by_class": {
+          "lamp broken": 38,
+          "scratch": 25,
+          "tire flat": 34,
+          "glass shatter": 14,
+          "dent": 2,
+          "crack": 2
+        }
+      },
+      "prod_thresholds": {
+        "fp_images": 30,
+        "fpr_pct": 20.0,
+        "total_fps": 39,
+        "fp_per_image": 0.26,
+        "by_class": {
+          "scratch": 25,
+          "lamp broken": 9,
+          "dent": 2,
+          "glass shatter": 1,
+          "crack": 2
+        }
+      }
+    }
+  },
+  {
+    "model": "YOLO11m-seg (+ Hard-Neg)",
+    "weights": "damagebestfineyolo11.pt",
+    "cardd_test": {
+      "mask_precision": 0.7931,
+      "mask_recall": 0.7374,
+      "mask_map50": 0.7798,
+      "mask_map50_95": 0.5807,
+      "box_map50": 0.7815,
+      "box_map50_95": 0.6282
+    },
+    "clean_cars": {
+      "num_clean_images": 150,
+      "raw_conf_025": {
+        "fp_images": 9,
+        "fpr_pct": 6.0,
+        "total_fps": 9,
+        "fp_per_image": 0.06,
+        "by_class": {
+          "dent": 1,
+          "tire flat": 3,
+          "glass shatter": 1,
+          "crack": 3,
+          "scratch": 1
+        }
+      },
+      "prod_thresholds": {
+        "fp_images": 6,
+        "fpr_pct": 4.0,
+        "total_fps": 6,
+        "fp_per_image": 0.04,
+        "by_class": {
+          "dent": 1,
+          "tire flat": 1,
+          "crack": 3,
+          "scratch": 1
+        }
+      }
+    }
+  },
+  {
+    "model": "YOLO26m-seg (+ Hard-Neg)",
+    "weights": "damageyolo26.pt",
+    "cardd_test": {
+      "mask_precision": 0.7821,
+      "mask_recall": 0.7492,
+      "mask_map50": 0.7716,
+      "mask_map50_95": 0.5764,
+      "box_map50": 0.7765,
+      "box_map50_95": 0.6074
+    },
+    "clean_cars": {
+      "num_clean_images": 150,
+      "raw_conf_025": {
+        "fp_images": 1,
+        "fpr_pct": 0.67,
+        "total_fps": 1,
+        "fp_per_image": 0.007,
+        "by_class": {
+          "glass shatter": 1
+        }
+      },
+      "prod_thresholds": {
+        "fp_images": 0,
+        "fpr_pct": 0.0,
+        "total_fps": 0,
+        "fp_per_image": 0.0,
+        "by_class": {}
+      }
+    }
+  }
+]

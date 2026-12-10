@@ -1,16 +1,17 @@
-# Lightweight zero-PyTorch production dependencies (OpenVINO CPU + ONNX Runtime fallback)
+# Bounded CPU-only production dependencies (OpenVINO CPU + ONNX Runtime fallback)
 
-# Core web server
-fastapi>=0.115.0
-uvicorn[standard]>=0.32.0
-python-multipart>=0.0.12
-python-dotenv>=1.0.1
+# Core web server & Pydantic structured schemas
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+python-multipart>=0.0.12,<1.0.0
+python-dotenv>=1.0.1,<2.0.0
+pydantic>=2.9.0,<3.0.0
 
-# OpenAI Responses & Embeddings API
-openai>=1.60.0
+# OpenAI Responses (Structured Outputs) & Embeddings API
+openai>=1.60.0,<4.0.0
 
 # Vision & OpenVINO / ONNX Runtime CPU inference
-numpy>=1.26.0
-opencv-python-headless>=4.10.0
-openvino>=2024.6.0
-onnxruntime>=1.20.0
+numpy>=1.26.0,<3.0.0
+opencv-python-headless>=4.10.0,<5.0.0
+openvino>=2024.6.0,<2027.0.0
+onnxruntime>=1.20.0,<2.0.0

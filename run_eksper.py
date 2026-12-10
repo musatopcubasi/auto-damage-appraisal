@@ -10,7 +10,9 @@ import base64
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -21,6 +23,76 @@ from app.rag import EksperRAG  # noqa: E402
 
 
 DEFAULT_OUT_DIR = PROJECT_ROOT / "runs" / "final"
+
+DecisionTagTR = Literal[
+    "Değişen",
+    "Boya",
+    "Lokal Boya",
+    "PDR",
+    "Plastik Onarım + Boya",
+    "Pasta-Cila",
+    "Fiziki Kontrol",
+]
+
+DecisionTagEN = Literal[
+    "Replace",
+    "Paint",
+    "Spot Paint",
+    "PDR",
+    "Plastic Repair + Paint",
+    "Polish",
+    "Physical Inspection",
+]
+
+
+class PartDecisionTR(BaseModel):
+    """Structured per-panel repair/replace decision in Turkish."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parca: str
+    parca_kodu: str | None
+    karar: DecisionTagTR
+    hasar: str
+    tahmini_sure: str
+    neden: str
+
+
+class AppraisalReportTR(BaseModel):
+    """Strict Structured Output schema for Turkish preliminary appraisal reports."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    tahmini_teslim_gun: str
+    tahmini_iscilik_saat: str
+    parca_kararlari: list[PartDecisionTR]
+    sokum_kontrol: list[str]
+    not_: str = Field(alias="not")
+
+
+class PartDecisionEN(BaseModel):
+    """Structured per-panel repair/replace decision in English."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parca: str
+    parca_kodu: str | None
+    karar: DecisionTagEN
+    hasar: str
+    tahmini_sure: str
+    neden: str
+
+
+class AppraisalReportEN(BaseModel):
+    """Strict Structured Output schema for English preliminary appraisal reports."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    tahmini_teslim_gun: str
+    tahmini_iscilik_saat: str
+    parca_kararlari: list[PartDecisionEN]
+    sokum_kontrol: list[str]
+    not_: str = Field(alias="not")
 
 CONCISE_SYSTEM_PROMPT_TR = """Sen Türkiye sigorta ve oto ekspertiz standartlarına hâkim bir Eksper Ön Onay Asistanısın.
 Yalnızca sana verilen CONTEXT belgelerine ve YOLO JSON çıktısına dayanarak, ÇOK KISA, NET ve doğrudan aksiyon etiketi veren bir JSON yanıt üret.
@@ -141,19 +213,25 @@ def run_concise_report(
     else:
         user_content = user_prompt
 
-    resp = client.responses.create(
+    schema_cls = AppraisalReportEN if norm_lang == "en" else AppraisalReportTR
+    resp = client.responses.parse(
         model=rag.model,
         instructions=instructions,
         input=[{"role": "user", "content": user_content}],
+        text_format=schema_cls,
     )
-    raw_text = resp.output_text.strip()
-    # Strip optional ```json ... ``` markdown fence if returned by the model
-    if raw_text.startswith("```"):
-        raw_text = raw_text.strip("`")
-        if raw_text.lower().startswith("json"):
-            raw_text = raw_text[4:].strip()
+    parsed_model = getattr(resp, "output_parsed", None)
+    if parsed_model is None:
+        raw_text = (getattr(resp, "output_text", None) or "").strip()
+        if raw_text.startswith("```"):
+            raw_text = raw_text.strip("`")
+            if raw_text.lower().startswith("json"):
+                raw_text = raw_text[4:].strip()
+        if not raw_text:
+            raise ValueError("Model did not return a structured appraisal report.")
+        parsed_model = schema_cls.model_validate_json(raw_text)
 
-    parsed = json.loads(raw_text)
+    parsed = parsed_model.model_dump(by_alias=True)
     rag_kaynaklari = [
         {
             "kaynak": ch.source_file,

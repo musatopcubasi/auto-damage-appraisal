@@ -1,0 +1,94 @@
+{
+  "environment": {
+    "instance_type": "AWS EC2 m7i-flex.large",
+    "cpu": "2 vCPU Intel Xeon Sapphire Rapids",
+    "ram_gib": 8,
+    "os": "Ubuntu 24.04 LTS",
+    "input_sizes": {
+      "damage": 800,
+      "parts": 768
+    },
+    "latency_params": {
+      "conf": 0.25,
+      "iou": 0.70,
+      "max_det": 100,
+      "retina_masks": true,
+      "warmup_images": 3
+    },
+    "coco_eval_params": {
+      "dataset": "CarDD_release/CarDD_COCO/annotations/instances_test2017.json",
+      "num_images": 374,
+      "conf": 0.001,
+      "iou": 0.70,
+      "max_det": 100,
+      "evaluator": "pycocotools.COCOeval(iouType='segm')"
+    }
+  },
+  "backends": [
+    {
+      "name": "PyTorch CPU (.pt)",
+      "config": "threads=2, Intel oneDNN",
+      "schedule": "3x30 interleaved",
+      "mean_latency_ms": 1395.8,
+      "mean_std_ms": 8.1,
+      "p95_latency_ms": 1533.0,
+      "p95_std_ms": 5.8,
+      "peak_ram_mb": 1030.0,
+      "model_size_mb": 74.3,
+      "coco_segm_ap50": 0.7695,
+      "coco_segm_ap50_95": 0.5676
+    },
+    {
+      "name": "Ultralytics + ONNX (.onnx)",
+      "config": "legacy wrapper",
+      "schedule": "3x30 interleaved",
+      "mean_latency_ms": 1923.5,
+      "mean_std_ms": 3.9,
+      "p95_latency_ms": 1984.7,
+      "p95_std_ms": 10.0,
+      "peak_ram_mb": 1717.1,
+      "model_size_mb": 130.1,
+      "coco_segm_ap50": 0.7718,
+      "coco_segm_ap50_95": 0.5677
+    },
+    {
+      "name": "Pure ONNX Runtime (.onnx)",
+      "config": "intra_op_num_threads=1",
+      "schedule": "N=15 sweep",
+      "mean_latency_ms": 1972.7,
+      "mean_std_ms": null,
+      "p95_latency_ms": 2006.4,
+      "p95_std_ms": null,
+      "peak_ram_mb": 1301.1,
+      "model_size_mb": 130.1,
+      "coco_segm_ap50": 0.7701,
+      "coco_segm_ap50_95": 0.5652
+    },
+    {
+      "name": "OpenVINO CPU (Forced FP32)",
+      "config": "FP32 precision",
+      "schedule": "N=30 (Mask IoU=1.0000 vs ORT)",
+      "mean_latency_ms": 1845.2,
+      "mean_std_ms": null,
+      "p95_latency_ms": 1892.7,
+      "p95_std_ms": null,
+      "peak_ram_mb": null,
+      "model_size_mb": 130.1,
+      "coco_segm_ap50": 0.7701,
+      "coco_segm_ap50_95": 0.5652
+    },
+    {
+      "name": "OpenVINO CPU (Auto Precision)",
+      "config": "Production app/onnx_seg.py",
+      "schedule": "3x30 interleaved",
+      "mean_latency_ms": 449.3,
+      "mean_std_ms": 1.3,
+      "p95_latency_ms": 458.5,
+      "p95_std_ms": 1.6,
+      "peak_ram_mb": 626.7,
+      "model_size_mb": 130.1,
+      "coco_segm_ap50": 0.7703,
+      "coco_segm_ap50_95": 0.5665
+    }
+  ]
+}

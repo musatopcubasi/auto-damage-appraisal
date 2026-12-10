@@ -22,7 +22,8 @@
       "iou": 0.70,
       "max_det": 100,
       "evaluator": "pycocotools.COCOeval(iouType='segm')"
-    }
+    },
+    "methodology_note": "Speedup ratios compare each runtime under its tuned/recommended CPU thread configuration. Primary backends (PyTorch CPU, Ultralytics+ONNX, OpenVINO Auto Precision) ran 3x30 interleaved rounds; Pure ONNX (N=15, intra_op=1) and OpenVINO Forced FP32 (N=30) were follow-up diagnostic sweeps."
   },
   "backends": [
     {
